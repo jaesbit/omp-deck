@@ -1915,6 +1915,31 @@ describe("runAutoWorkCycle", () => {
 			expect(run?.status).toBe("completed");
 		});
 
+		test("aborted with TTSR injectedRules → continuation prompt names the violated rules", async () => {
+			setAutoWorkConfig(repoCwd, { ...DEFAULT_AUTO_WORK_VALUES, enabled: true });
+			const task = createTask({ title: "Retry names TTSR rules", cwd: repoCwd, priority: "P5", autoWork: true });
+			const handle = new FakeSessionHandle("sess_abort_retry_ttsr", null);
+			const cycle = runAutoWorkCycle(repoCwd, fakeBridge(handle), {
+				getSubscriptionUsage: async () => ({ available: true, weeklyPct: 5 }),
+				createPullRequest: stubCreatePullRequest,
+			});
+			await handle.subscriptionStarted;
+			// The SDK's structured `ttsr_injection` event (T-129) arrives before
+			// the `aborted` terminal event it caused.
+			handle.emit({ type: "ttsr_injection", injectedRules: ["ts-promise-with-resolvers"] });
+			handle.emit({ type: "turn_end", message: { stopReason: "aborted" } });
+			await waitForPromptCount(handle, 2);
+			// The continuation prompt names the rule instead of a generic retry.
+			expect(handle.prompts[1]).toContain("ts-promise-with-resolvers");
+
+			handle.emit({ type: "turn_end", message: { stopReason: "end_turn" } });
+			const result = await cycle;
+
+			expect(result.outcome).toBe("completed");
+			const run = listAutoWorkRuns({ taskId: task.id })[0];
+			expect(run?.status).toBe("completed");
+		});
+
 		test("two consecutive aborts exhaust retry budget: run fails and task routes to backlog", async () => {
 			setAutoWorkConfig(repoCwd, { ...DEFAULT_AUTO_WORK_VALUES, enabled: true });
 			const task = createTask({ title: "Retry exhausted", cwd: repoCwd, priority: "P5", autoWork: true });
