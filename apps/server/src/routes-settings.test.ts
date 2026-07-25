@@ -1,14 +1,14 @@
 /**
- * Exercises the real Hono router for the internal task model setting and the
- * KB env schema contract. Each assertion covers a persisted API contract
- * rather than the router's internal storage wiring.
+ * Exercises the real Hono router for the internal task model setting, the
+ * task-rewrite timeout setting, and the KB env schema contract.
+ * Each assertion covers a persisted API contract rather than internal wiring.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import type { InternalTaskModelResponse, ListEnvSettingsResponse, ModelInfo } from "@omp-deck/protocol";
+import type { InternalTaskModelResponse, ListEnvSettingsResponse, ModelInfo, TaskRewriteTimeoutResponse } from "@omp-deck/protocol";
 
 import { closeDb, openDb } from "./db/index.ts";
 import { ENV_SCHEMA_BY_KEY } from "./env-schema.ts";
@@ -33,8 +33,8 @@ function fakeBridge(models: ModelInfo[] = [AVAILABLE_MODEL]): AgentBridge {
 	} as unknown as AgentBridge;
 }
 
-function fakeConfig(): Config {
-	return { port: 8787 } as Config;
+function fakeConfig(overrides: Partial<Config> = {}): Config {
+	return { port: 8787, taskRewriteTimeoutSeconds: 60, ...overrides } as Config;
 }
 
 beforeEach(() => {
@@ -127,6 +127,72 @@ describe("PUT /settings/internal-task-model", () => {
 	test("rejects an invalid json body", async () => {
 		const app = buildSettingsRouter(fakeBridge(), fakeConfig());
 		const res = await app.request("/settings/internal-task-model", { method: "PUT", body: "not json" });
+		expect(res.status).toBe(400);
+	});
+});
+
+describe("GET /settings/task-rewrite-timeout", () => {
+	test("returns the config default with isCustom: false when no override is set", async () => {
+		const app = buildSettingsRouter(fakeBridge(), fakeConfig({ taskRewriteTimeoutSeconds: 90 }));
+		const res = await app.request("/settings/task-rewrite-timeout");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as TaskRewriteTimeoutResponse;
+		expect(body).toEqual({ timeoutSeconds: 90, isCustom: false });
+	});
+});
+
+describe("PUT /settings/task-rewrite-timeout", () => {
+	test("persists a custom value and GET reflects it with isCustom: true", async () => {
+		const app = buildSettingsRouter(fakeBridge(), fakeConfig({ taskRewriteTimeoutSeconds: 60 }));
+		const putRes = await app.request("/settings/task-rewrite-timeout", {
+			method: "PUT",
+			body: JSON.stringify({ timeoutSeconds: 120 }),
+		});
+		expect(putRes.status).toBe(200);
+		expect((await putRes.json()) as TaskRewriteTimeoutResponse).toEqual({ timeoutSeconds: 120, isCustom: true });
+
+		const getRes = await app.request("/settings/task-rewrite-timeout");
+		expect((await getRes.json()) as TaskRewriteTimeoutResponse).toEqual({ timeoutSeconds: 120, isCustom: true });
+	});
+
+	test("null clears the override and GET falls back to config default", async () => {
+		const app = buildSettingsRouter(fakeBridge(), fakeConfig({ taskRewriteTimeoutSeconds: 30 }));
+		await app.request("/settings/task-rewrite-timeout", {
+			method: "PUT",
+			body: JSON.stringify({ timeoutSeconds: 200 }),
+		});
+
+		const clearRes = await app.request("/settings/task-rewrite-timeout", {
+			method: "PUT",
+			body: JSON.stringify({ timeoutSeconds: null }),
+		});
+		expect(clearRes.status).toBe(200);
+		expect((await clearRes.json()) as TaskRewriteTimeoutResponse).toEqual({ timeoutSeconds: 30, isCustom: false });
+
+		const getRes = await app.request("/settings/task-rewrite-timeout");
+		expect((await getRes.json()) as TaskRewriteTimeoutResponse).toEqual({ timeoutSeconds: 30, isCustom: false });
+	});
+
+	for (const [name, payload] of [
+		["zero", { timeoutSeconds: 0 }],
+		["negative", { timeoutSeconds: -5 }],
+		["float", { timeoutSeconds: 1.5 }],
+		["string", { timeoutSeconds: "60" }],
+		["missing field", {}],
+	] as const) {
+		test(`rejects invalid timeoutSeconds (${name})`, async () => {
+			const app = buildSettingsRouter(fakeBridge(), fakeConfig());
+			const res = await app.request("/settings/task-rewrite-timeout", {
+				method: "PUT",
+				body: JSON.stringify(payload),
+			});
+			expect(res.status).toBe(400);
+		});
+	}
+
+	test("rejects an invalid json body", async () => {
+		const app = buildSettingsRouter(fakeBridge(), fakeConfig());
+		const res = await app.request("/settings/task-rewrite-timeout", { method: "PUT", body: "not json" });
 		expect(res.status).toBe(400);
 	});
 });

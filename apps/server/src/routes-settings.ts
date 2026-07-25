@@ -16,7 +16,9 @@ import type {
 	SetInternalTaskModelRequest,
 	SetPlanModelRequest,
 	SetTaskRewriteModelRequest,
+	SetTaskRewriteTimeoutRequest,
 	TaskRewriteModelResponse,
+	TaskRewriteTimeoutResponse,
 } from "@omp-deck/protocol";
 
 import type { Config } from "./config.ts";
@@ -31,7 +33,18 @@ import {
 	readManagedEnvFile,
 	writeManagedEnvUpdates,
 } from "./env-store.ts";
-import { getDeckBaseUrl, getInternalTaskModel, getPlanModel, getTaskRewriteModel, setDeckBaseUrl, setInternalTaskModel, setPlanModel, setTaskRewriteModel } from "./db/server-settings.ts";
+import {
+	getDeckBaseUrl,
+	getInternalTaskModel,
+	getPlanModel,
+	getTaskRewriteModel,
+	getTaskRewriteTimeoutSecondsOverride,
+	setDeckBaseUrl,
+	setInternalTaskModel,
+	setPlanModel,
+	setTaskRewriteModel,
+	setTaskRewriteTimeoutSecondsOverride,
+} from "./db/server-settings.ts";
 import { setLogLevel } from "./log.ts";
 import type { AgentBridge } from "./bridge/types.ts";
 
@@ -216,6 +229,40 @@ export function buildSettingsRouter(
 		return c.json(resp);
 	});
 
+	app.get("/settings/task-rewrite-timeout", (c) => {
+		const override = getTaskRewriteTimeoutSecondsOverride();
+		const body: TaskRewriteTimeoutResponse = {
+			timeoutSeconds: override ?? config.taskRewriteTimeoutSeconds,
+			isCustom: override !== null,
+		};
+		return c.json(body);
+	});
+
+	app.put("/settings/task-rewrite-timeout", async (c) => {
+		let body: SetTaskRewriteTimeoutRequest;
+		try {
+			body = (await c.req.json()) as SetTaskRewriteTimeoutRequest;
+		} catch {
+			return c.json({ error: "invalid json body" }, 400);
+		}
+		if (body.timeoutSeconds !== null) {
+			if (
+				typeof body.timeoutSeconds !== "number" ||
+				!Number.isInteger(body.timeoutSeconds) ||
+				body.timeoutSeconds < 1
+			) {
+				return c.json({ error: "timeoutSeconds must be a positive integer (>= 1), or null to reset" }, 400);
+			}
+		}
+		setTaskRewriteTimeoutSecondsOverride(body.timeoutSeconds);
+		const override = getTaskRewriteTimeoutSecondsOverride();
+		const resp: TaskRewriteTimeoutResponse = {
+			timeoutSeconds: override ?? config.taskRewriteTimeoutSeconds,
+			isCustom: override !== null,
+		};
+		return c.json(resp);
+	});
+
 	return app;
 }
 
@@ -295,6 +342,11 @@ function applyHotUpdates(
 	if ("OMP_DECK_WORKSPACES" in updates) {
 		config.extraWorkspaces = splitList(effective.get("OMP_DECK_WORKSPACES")).map((p) => path.resolve(p));
 		applied.push("OMP_DECK_WORKSPACES");
+	}
+	if ("OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS" in updates) {
+		const n = parseInt10(effective.get("OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS"), 60);
+		config.taskRewriteTimeoutSeconds = Math.max(1, n);
+		applied.push("OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS");
 	}
 	return applied;
 }

@@ -26,6 +26,7 @@ function config(defaultCwd: string): Config {
 		title: "omp-deck",
 		devMode: true,
 		idleTimeoutMs: 0,
+		taskRewriteTimeoutSeconds: 60,
 		dbPath: path.join(defaultCwd, "deck.db"),
 		uploadsRoot: path.join(defaultCwd, "uploads"),
 	};

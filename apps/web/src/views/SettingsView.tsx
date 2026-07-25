@@ -1004,9 +1004,124 @@ function GeneralSection() {
 				) : null}
 			</div>
 
+			<TaskRewriteTimeoutCard />
 			<TaskRewriteModelCard />
 			<InternalTaskModelCard />
 			<PlanModelCard />
+		</div>
+	);
+}
+
+/**
+ * Card within GeneralSection (T-137) — lets users set a custom timeout (in
+ * seconds) for AI task-rewrite sessions.  Defaults to the server env/config
+ * value; a DB override takes precedence when set.
+ */
+function TaskRewriteTimeoutCard() {
+	const [timeoutSeconds, setTimeoutSeconds] = useState<number | null>(null);
+	const [isCustom, setIsCustom] = useState(false);
+	const [draft, setDraft] = useState("");
+	const [loading, setLoading] = useState(true);
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState<string | undefined>();
+	const [saved, setSaved] = useState(false);
+
+	useEffect(() => {
+		let cancelled = false;
+		void api.getTaskRewriteTimeout()
+			.then((r) => {
+				if (cancelled) return;
+				setTimeoutSeconds(r.timeoutSeconds);
+				setIsCustom(r.isCustom);
+				setDraft(String(r.timeoutSeconds));
+				setLoading(false);
+			})
+			.catch((e) => {
+				if (cancelled) return;
+				setError(e instanceof Error ? e.message : String(e));
+				setLoading(false);
+			});
+		return () => { cancelled = true; };
+	}, []);
+
+	async function save(): Promise<void> {
+		const n = Number.parseInt(draft, 10);
+		if (!Number.isInteger(n) || n < 1 || String(n) !== draft.trim()) {
+			setError("Enter a positive integer (>= 1)");
+			return;
+		}
+		setSaving(true);
+		setError(undefined);
+		try {
+			const r = await api.setTaskRewriteTimeout(n);
+			setTimeoutSeconds(r.timeoutSeconds);
+			setIsCustom(r.isCustom);
+			setDraft(String(r.timeoutSeconds));
+			setSaved(true);
+			setTimeout(() => setSaved(false), 2000);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setSaving(false);
+		}
+	}
+
+	async function reset(): Promise<void> {
+		setSaving(true);
+		setError(undefined);
+		try {
+			const r = await api.setTaskRewriteTimeout(null);
+			setTimeoutSeconds(r.timeoutSeconds);
+			setIsCustom(r.isCustom);
+			setDraft(String(r.timeoutSeconds));
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setSaving(false);
+		}
+	}
+
+	const dirty = !loading && draft !== String(timeoutSeconds);
+
+	return (
+		<div className="rounded-md border border-line bg-paper-2 p-4">
+			<div className="meta mb-1">Task rewrite timeout</div>
+			<p className="mb-3 text-xs text-ink-3">
+				Seconds before the AI task-rewrite session is cancelled. Increase for slow
+				models or large tasks. Defaults to the server env value
+				(<code>OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS</code>, built-in: 60 s).
+				Must be <code>&gt;= 1</code>.
+			</p>
+			{error ? (
+				<div className="mb-3 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 font-mono text-xs text-danger">
+					{error}
+				</div>
+			) : null}
+			{loading ? (
+				<div className="py-2 text-sm text-ink-3">Loading…</div>
+			) : (
+				<div className="flex items-center gap-2">
+					<input
+						type="number"
+						min={1}
+						step={1}
+						value={draft}
+						onChange={(e) => { setDraft(e.target.value); setSaved(false); }}
+						onKeyDown={(e) => { if (e.key === "Enter") void save(); }}
+						disabled={saving}
+						className="w-24 rounded border border-line bg-paper px-2 py-1 font-mono text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50"
+					/>
+					<span className="text-xs text-ink-3">seconds{isCustom ? " (custom)" : " (default)"}</span>
+					<Button size="sm" variant="ghost" onClick={() => void save()} disabled={saving || !dirty}>
+						{saving ? "Saving…" : saved ? "Saved" : "Save"}
+					</Button>
+					{isCustom ? (
+						<Button size="sm" variant="ghost" onClick={() => void reset()} disabled={saving}>
+							Reset
+						</Button>
+					) : null}
+				</div>
+			)}
 		</div>
 	);
 }

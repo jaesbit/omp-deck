@@ -75,10 +75,12 @@ import type {
 	SetInternalTaskModelRequest,
 	SetPlanModelRequest,
 	SetTaskRewriteModelRequest,
+	SetTaskRewriteTimeoutRequest,
 	SpendSummaryResponse,
 	SubscriptionUsageResponse,
 	TaskPriority,
 	TaskRewriteModelResponse,
+	TaskRewriteTimeoutResponse,
 	WorkspacePreference,
 } from "@omp-deck/protocol";
 
@@ -381,6 +383,15 @@ export const api = {
 		return request<TaskRewriteModelResponse>("/settings/task-rewrite-model", {
 			method: "PUT",
 			body: JSON.stringify({ model } satisfies SetTaskRewriteModelRequest),
+		});
+	},
+	getTaskRewriteTimeout(): Promise<TaskRewriteTimeoutResponse> {
+		return request<TaskRewriteTimeoutResponse>("/settings/task-rewrite-timeout");
+	},
+	setTaskRewriteTimeout(timeoutSeconds: number | null): Promise<TaskRewriteTimeoutResponse> {
+		return request<TaskRewriteTimeoutResponse>("/settings/task-rewrite-timeout", {
+			method: "PUT",
+			body: JSON.stringify({ timeoutSeconds } satisfies SetTaskRewriteTimeoutRequest),
 		});
 	},
 	getInternalTaskModel(): Promise<InternalTaskModelResponse> {
