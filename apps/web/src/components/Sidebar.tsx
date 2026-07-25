@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { GitBranch, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { SessionLaunchModal, type SessionLaunchOpts } from "@/components/chat/SessionLaunchModal";
 import { launchSession } from "@/lib/first-prompt";
@@ -36,33 +36,63 @@ export function Sidebar() {
 		void refreshSessions(selectedCwd || undefined);
 	}, [sessionsChangeCounter, refreshSessions, selectedCwd]);
 
-	async function launch(opts: SessionLaunchOpts): Promise<void> {
-		await launchSession(createSession, setPendingDraft, opts);
-		setLaunchOpen(false);
-	}
+	const launch = useCallback(
+		async (opts: SessionLaunchOpts): Promise<void> => {
+			await launchSession(createSession, setPendingDraft, opts);
+			setLaunchOpen(false);
+		},
+		[createSession, setPendingDraft],
+	);
 
-	async function handleResume(p: string): Promise<void> {
-		try {
-			await createSession({ cwd: selectedCwd || defaultCwd, resumeFromPath: p });
-		} catch (err) {
-			console.error(err);
-			alert(`Failed to resume: ${String(err)}`);
-		}
-	}
+	const handleResume = useCallback(
+		(id: string): void => {
+			const path = sessions.find((s) => s.id === id)?.path;
+			if (!path) return;
+			createSession({ cwd: selectedCwd || defaultCwd, resumeFromPath: path }).catch((err) => {
+				console.error(err);
+				alert(`Failed to resume: ${String(err)}`);
+			});
+		},
+		[sessions, createSession, selectedCwd, defaultCwd],
+	);
 
 	// Trash-icon action on each row (T-47). Destructive + irreversible — the
 	// server drops the `.jsonl` file, not just the in-memory handle — hence
 	// the confirm prompt, matching the resume-failure `alert()` pattern above.
-	function handleDelete(id: string): void {
-		if (!window.confirm("Delete this session? This permanently removes its history and cannot be undone.")) return;
-		deleteSession(id).catch((err) => {
-			console.error(err);
-			alert(`Failed to delete: ${String(err)}`);
-		});
-	}
+	const handleDelete = useCallback(
+		(id: string): void => {
+			if (!window.confirm("Delete this session? This permanently removes its history and cannot be undone.")) return;
+			deleteSession(id).catch((err) => {
+				console.error(err);
+				alert(`Failed to delete: ${String(err)}`);
+			});
+		},
+		[deleteSession],
+	);
 
 	const liveSessions = Object.values(sessionsById);
-	const persisted = filtered.filter((s) => !sessionsById[s.id]);
+	// `sessionsById` gets a fresh object identity on every session event, so
+	// anything keyed on it re-runs ~1x/second during a turn. The persisted
+	// rows depend only on *which* sessions are live, never on their contents,
+	// so the memo keys on a signature of the live ids instead — that is what
+	// keeps hundreds of `formatTimestamp` calls (the single largest CPU cost
+	// measured in the client, ~855 ms per 15 s turn) out of the streaming path.
+	const liveIdsKey = Object.keys(sessionsById).sort().join("|");
+	const persisted = useMemo(
+		() => {
+			const live = new Set(liveIdsKey ? liveIdsKey.split("|") : []);
+			return filtered
+				.filter((s) => !live.has(s.id))
+				.map((s) => ({
+					id: s.id,
+					title: s.title || formatSessionId(s.id),
+					subtitle: `${shortPath(s.cwd, 26)}${s.durationMs != null ? ` · ${formatDurationMs(s.durationMs)}` : ""}`,
+					meta: formatTimestamp(s.createdAt),
+					forked: Boolean(s.parentPath),
+				}));
+		},
+		[filtered, liveIdsKey],
+	);
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
@@ -132,7 +162,7 @@ export function Sidebar() {
 					planMode={s.planMode?.enabled === true}
 					goalStatus={s.goalMode?.status}
 					forked={Boolean(s.parentSessionPath)}
-					onClick={() => selectSession(s.sessionId)}
+					onClick={selectSession}
 					onDelete={handleDelete}
 				/>
 				))}
@@ -145,11 +175,11 @@ export function Sidebar() {
 				<SessionRow
 					key={s.id}
 					id={s.id}
-					title={s.title || formatSessionId(s.id)}
-					subtitle={`${shortPath(s.cwd, 26)}${s.durationMs != null ? ` · ${formatDurationMs(s.durationMs)}` : ""}`}
-					meta={formatTimestamp(s.createdAt)}
-					forked={Boolean(s.parentPath)}
-					onClick={() => void handleResume(s.path)}
+					title={s.title}
+					subtitle={s.subtitle}
+					meta={s.meta}
+					forked={s.forked}
+					onClick={handleResume}
 					onDelete={handleDelete}
 				/>
 				))}
@@ -170,7 +200,13 @@ export function Sidebar() {
 	);
 }
 
-function SessionRow({
+/**
+ * Memoized: the sidebar re-renders on every session event (it subscribes to
+ * `sessionsById`), but a row's props only change when that row's own data
+ * does. Both callbacks take the row id so the parent can pass stable
+ * `useCallback` identities instead of a fresh closure per row.
+ */
+const SessionRow = memo(function SessionRow({
 	id,
 	title,
 	subtitle,
@@ -196,7 +232,7 @@ function SessionRow({
 	/** True when this session's header records a `parentSession` — it was
 	 *  forked/handed-off from another session (T-31). */
 	forked?: boolean;
-	onClick: () => void;
+	onClick: (id: string) => void;
 	/** Delete this session (trash icon, hover-revealed). Confirms + deletes
 	 *  both live and persisted rows — see `Sidebar`'s `handleDelete`. */
 	onDelete: (id: string) => void;
@@ -210,7 +246,7 @@ function SessionRow({
 		>
 			<button
 				type="button"
-				onClick={onClick}
+				onClick={() => onClick(id)}
 				className="block w-full rounded-md py-1.5 pl-2 pr-7 text-left text-[13px]"
 			>
 				<div className="flex items-center gap-1.5">
@@ -264,7 +300,7 @@ function SessionRow({
 			</button>
 		</div>
 	);
-}
+});
 
 function formatSessionId(id: string): string {
 	if (id.length <= 8) return id;

@@ -23,11 +23,10 @@ import {
 import { useNavigate, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import rehypeHighlight from "rehype-highlight";
+import { markdownComponents } from "@/lib/markdown";
 import type { KbBacklink, KbFileResponse, KbTreeEntry, KbTreeResponse } from "@omp-deck/protocol";
 
 import { Layout } from "@/components/Layout";
-import { CopyButton } from "@/lib/CopyButton";
 import { kbApi, type KbStatusResponse } from "@/lib/kb-api";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -1214,6 +1213,8 @@ function TagChips({ fm }: { fm: Record<string, unknown> }) {
 interface WikiAnchorProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
 	href?: string;
 	children?: ReactNode;
+	/** react-markdown's source hast node — never a DOM attribute. */
+	node?: unknown;
 }
 
 const KbMarkdown = memo(function KbMarkdown({
@@ -1224,7 +1225,7 @@ const KbMarkdown = memo(function KbMarkdown({
 	onWikilink: (href: string) => boolean;
 }) {
 	const Anchor = useCallback(
-		({ href, children, ...rest }: WikiAnchorProps) => {
+		({ href, children, node: _node, ...rest }: WikiAnchorProps) => {
 			const isKbLink = href?.startsWith("kb-link:") ?? false;
 			const isUnresolved = href?.startsWith("kb-unresolved:") ?? false;
 			// Everything that isn't an in-app wikilink and points at an outside
@@ -1253,13 +1254,13 @@ const KbMarkdown = memo(function KbMarkdown({
 		},
 		[onWikilink],
 	);
+	const components = useMemo(() => markdownComponents(false, { a: Anchor }), [Anchor]);
 	return (
 		<div className="markdown text-sm">
 			<ReactMarkdown
 				remarkPlugins={[remarkGfm]}
-				rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
 				urlTransform={kbUrlTransform}
-				components={{ pre: CopyablePre, a: Anchor }}
+				components={components}
 			>
 				{body}
 			</ReactMarkdown>
@@ -1277,15 +1278,6 @@ function kbUrlTransform(url: string): string {
 	if (url.startsWith("kb-link:") || url.startsWith("kb-unresolved:")) return url;
 	if (/^(https?:|mailto:|tel:|#|\/)/i.test(url)) return url;
 	return "";
-}
-
-function CopyablePre({ children, ...rest }: React.HTMLAttributes<HTMLPreElement> & { children?: ReactNode }) {
-	return (
-		<div className="group relative">
-			<pre {...rest}>{children}</pre>
-			<CopyButton />
-		</div>
-	);
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────

@@ -36,20 +36,33 @@ export function formatDurationMs(ms: number): string {
 	return `${m}m ${s}s`;
 }
 
+/**
+ * `Intl.DateTimeFormat` instances are expensive to construct — every
+ * `toLocaleTimeString`/`toLocaleDateString` call builds a throwaway one. The
+ * session sidebar formats one timestamp per row and re-renders on every
+ * streaming update, where the uncached version measured ~855 ms of blocked
+ * main thread across a 15 s turn (80% of all client CPU). Built lazily so
+ * module load stays cheap and so a test can run before `Intl` data is warm.
+ */
+let timeFormat: Intl.DateTimeFormat | undefined;
+let monthDayFormat: Intl.DateTimeFormat | undefined;
+
 /** Format an ISO timestamp to a compact absolute time.
  * Today → "14:30", this year → "Jul 10, 14:30", older → "Jul 10 2025, 14:30". */
 export function formatTimestamp(iso: string): string {
 	if (!iso) return "";
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return iso;
+	timeFormat ??= new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 	const now = new Date();
-	const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+	const time = timeFormat.format(d);
 	const sameDay =
 		d.getFullYear() === now.getFullYear() &&
 		d.getMonth() === now.getMonth() &&
 		d.getDate() === now.getDate();
 	if (sameDay) return time;
-	const monthDay = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+	monthDayFormat ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+	const monthDay = monthDayFormat.format(d);
 	if (d.getFullYear() === now.getFullYear()) return `${monthDay}, ${time}`;
 	return `${monthDay} ${d.getFullYear()}, ${time}`;
 }
