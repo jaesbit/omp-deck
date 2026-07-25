@@ -150,6 +150,29 @@ export interface CreateSessionOpts {
      * Leave unset for every normal user-facing session.
 	 */
 	systemPromptAppend?: string;
+	/**
+	 * Builtin-tool whitelist forwarded as the SDK's `toolNames` (T-115,
+	 * AgentProfile phase 1). Absent = all tools (today's behavior).
+	 */
+	toolNames?: string[];
+	/**
+	 * Subagent spawn policy forwarded as the SDK's `spawns` (T-115). Absent =
+	 * SDK default ("*").
+	 */
+	spawns?: string;
+	/**
+	 * AgentProfile prelude (T-115). Inserted between the deck prelude (or
+	 * `systemPromptOverride`) and `systemPromptAppend`:
+	 * `[prelude, profilePrelude, append, ...defaults]`.
+	 */
+	profilePrelude?: string;
+	/**
+	 * Identity of the AgentProfile applied at creation (T-115), if any. Persisted
+	 * once as a `agent_profile_applied` custom session entry so
+	 * `SessionSnapshot.profile` survives resume/process-restart without
+	 * `resumeSession` ever re-supplying it (profiles are creation-time-only).
+	 */
+	appliedProfile?: { id: string; name: string };
 }
 
 export interface ResumeSessionOpts {

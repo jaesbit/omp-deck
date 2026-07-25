@@ -84,12 +84,16 @@ export interface CreateSessionRequest {
 	/** Thinking level to apply at session creation (T-73). Only valid for
 	 *  models that expose `thinkingLevels`. Omitted or null = SDK default. */
 	thinking?: string | null;
+	/** Profile to launch with. Mutually exclusive with `resumeFromPath` (T-115). */
+	profileId?: string;
 }
 
 export interface CreateSessionResponse {
 	sessionId: string;
 	sessionFile?: string;
 	cwd: string;
+	/** Applied profile label, present iff the session was created with `profileId` (T-115). */
+	profile?: { id: string; name: string };
 }
 
 export interface ListSessionsQuery {
@@ -131,6 +135,104 @@ export interface SetWorkspacePreferenceRequest {
 
 export interface ListWorkspacePreferencesResponse {
 	preferences: WorkspacePreference[];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Agent profiles (T-43/T-115) — named, declarative chat profiles applied at
+// session creation. Phase 1: identity, model, thinking, prelude, tools,
+// subagents.spawns. Phase 2 (permissions, subagents.disabledAgents /
+// agentModelOverrides) persist in the schema but are rejected by the routes
+// with 400 until isolated per-session Settings plumbing lands
+// (kb://projects/omp-deck/agent-profile-contract.md).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface AgentProfileTools {
+	/** Names of builtin tools to allow (SDK `toolNames` whitelist). SDK
+	 *  force-includes (goal/yield/memory/extension tools) still apply. */
+	allow: string[];
+}
+
+export interface AgentProfileSubagents {
+	/** SDK spawn policy string (default "*"). "" or "none" forbids spawns. */
+	spawns?: string;
+	/** Phase 2: agent names removed from the task-tool roster. Rejected with 400 until phase 2. */
+	disabledAgents?: string[];
+	/** Phase 2: per-agent model overrides (agent name → model selector). Rejected with 400 until phase 2. */
+	agentModelOverrides?: Record<string, string>;
+}
+
+export interface AgentProfilePermissions {
+	/** Phase 2: maps to SDK `tools.approvalMode`. Rejected with 400 until phase 2. */
+	approvalMode?: "always-ask" | "write" | "yolo";
+	/** Phase 2: per-tool decisions, maps to SDK `tools.approval`. Rejected with 400 until phase 2. */
+	toolApproval?: Record<string, "allow" | "prompt" | "deny">;
+}
+
+/** A named, declarative chat profile. Applied at session creation (T-115). */
+export interface AgentProfile {
+	/** App-generated id (`ap_...`). Never synthesized by clients. */
+	id: string;
+	/** Display name, unique within its scope. 1-64 chars. */
+	name: string;
+	/** Optional one-line description shown in pickers. */
+	description?: string;
+	/** Scope: absent cwd = global profile, present = workspace profile. */
+	cwd?: string;
+	/** Payload format version. Bumped only on breaking payload changes. */
+	specVersion: number;
+	/** Referenced model. Resolved and validated at launch, never embedded. */
+	model?: ModelRef;
+	/** Thinking level. Validated against the resolved model's `thinkingLevels`
+	 *  at launch. `"off"` is explicit-off, absent = default chain (workspace
+	 *  preference, then SDK). */
+	thinking?: string;
+	/** System prelude appended by this profile: injected as a system block
+	 *  after the deck prelude (kb://system) and before the SDK's own default
+	 *  blocks. Append-only — a profile can never strip the deck or SDK
+	 *  contract. 0-32 KiB. */
+	prelude?: string;
+	/** Builtin-tool whitelist. Absent = all tools (today's behavior). */
+	tools?: AgentProfileTools;
+	/** Subagent policy. */
+	subagents?: AgentProfileSubagents;
+	/** Permission policy. Phase 2 — see the section doc comment above. */
+	permissions?: AgentProfilePermissions;
+	createdAt: string;
+	updatedAt: string;
+}
+
+/** `POST /agent-profiles` body. Phase-2 fields (`permissions`,
+ *  `subagents.disabledAgents`, `subagents.agentModelOverrides`) are rejected
+ *  with 400 until the isolated-Settings plumbing lands. */
+export interface CreateAgentProfileRequest {
+	name: string;
+	/** Absent = global profile. Must be an absolute path when present. */
+	cwd?: string;
+	description?: string;
+	model?: ModelRef;
+	thinking?: string;
+	prelude?: string;
+	tools?: AgentProfileTools;
+	subagents?: AgentProfileSubagents;
+	permissions?: AgentProfilePermissions;
+}
+
+/** `PATCH /agent-profiles/:id` body. `null` clears a field, omitted leaves
+ *  it untouched. `name` and `cwd` are never nullable: a profile always has a
+ *  name, and scope changes are a delete+create, not a patch. */
+export interface UpdateAgentProfileRequest {
+	name?: string;
+	description?: string | null;
+	model?: ModelRef | null;
+	thinking?: string | null;
+	prelude?: string | null;
+	tools?: AgentProfileTools | null;
+	subagents?: AgentProfileSubagents | null;
+	permissions?: AgentProfilePermissions | null;
+}
+
+export interface ListAgentProfilesResponse {
+	profiles: AgentProfile[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1156,6 +1258,8 @@ export interface SessionSnapshot {
 	 * queue immediately instead of waiting for the next `queue_state` event.
 	 */
 	queuedPrompts?: QueuedPromptWire[];
+	/** Applied profile label, present iff the session was created with `profileId` (T-115). */
+	profile?: { id: string; name: string };
 }
 
 /**
