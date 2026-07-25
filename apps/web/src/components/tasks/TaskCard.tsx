@@ -20,6 +20,9 @@ interface Props {
 	task: Task;
 	onOpen: (task: Task) => void;
 	onPickCwd?: (task: Task) => void;
+	/** Color of the column/state this card lives in. Always shown as a dot. */
+	statusColor?: string;
+	/** Project color from the cwd mapping. Only shown when explicitly mapped (never random). */
 	projectColor?: string;
 }
 
@@ -29,7 +32,7 @@ interface Props {
  * will land; the lifted card itself is rendered by the DragOverlay in
  * TasksView. The two modes share `<TaskCardBody>` so the visual is identical.
  */
-export function TaskCard({ task, onOpen, onPickCwd, projectColor }: Props) {
+export function TaskCard({ task, onOpen, onPickCwd, statusColor, projectColor }: Props) {
 	const {
 		attributes,
 		listeners,
@@ -81,7 +84,7 @@ export function TaskCard({ task, onOpen, onPickCwd, projectColor }: Props) {
 			tabIndex={0}
 			className="group relative"
 		>
-			<TaskCardBody task={task} lifted={false} projectColor={projectColor} />
+			<TaskCardBody task={task} lifted={false} statusColor={statusColor} projectColor={projectColor} />
 			{onPickCwd ? (
 				<button
 					type="button"
@@ -105,14 +108,22 @@ export function TaskCard({ task, onOpen, onPickCwd, projectColor }: Props) {
 /**
  * Visual body of the card. Reused by the DragOverlay so the lifted version is
  * identical in shape; only the chrome differs (shadow, scale, rotation).
+ *
+ * Indicators row (top-left):
+ *   • Status dot  — rounded-full, colored by the column/state; always shown when provided.
+ *   • Project square — rounded-sm, colored by the cwd mapping; only shown when explicitly mapped.
  */
 export function TaskCardBody({
 	task,
 	lifted,
+	statusColor,
 	projectColor,
 }: {
 	task: Task;
 	lifted: boolean;
+	/** Column/state color — shown as a circle dot. */
+	statusColor?: string;
+	/** Project/workspace color — shown as a square; absent when not mapped. */
 	projectColor?: string;
 }) {
 	// Surface the most recent activity timestamp — body edits bump updatedAt
@@ -130,12 +141,21 @@ export function TaskCardBody({
 			)}
 		>
 			<div className="flex items-baseline gap-2 font-mono text-[10px] uppercase tracking-meta text-ink-3">
+				{/* Status indicator — circle, mirrors the column header dot */}
+				{statusColor ? (
+					<span
+						className="h-2 w-2 shrink-0 rounded-full"
+						style={{ backgroundColor: statusColor }}
+						aria-hidden="true"
+					/>
+				) : null}
+				{/* Project indicator — square, only when the cwd is explicitly mapped */}
 				{projectColor ? (
 					<span
-						className="h-2 w-2 shrink-0 rounded-full ring-1 ring-ink/20"
+						className="h-2 w-2 shrink-0 rounded-sm ring-1 ring-ink/20"
 						style={{ backgroundColor: projectColor }}
 						role="img"
-						aria-label={`Project color for ${task.cwd}`}
+						aria-label={`Project: ${task.cwd}`}
 					/>
 				) : null}
 				<span>T-{task.displayId}</span>

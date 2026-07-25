@@ -137,6 +137,7 @@ export function Column({
 								task={t}
 								onOpen={onOpen}
 								onPickCwd={onPickCwd}
+								statusColor={state.color}
 								projectColor={projectColorForCwd(t.cwd, projectColors)}
 							/>
 						))}

@@ -492,6 +492,7 @@ export function TasksView() {
 											<TaskCardBody
 												task={draggingTask}
 												lifted
+												statusColor={states.find((s) => s.id === draggingTask.stateId)?.color}
 												projectColor={projectColorForCwd(draggingTask.cwd, projectColors)}
 											/>
 										</div>
