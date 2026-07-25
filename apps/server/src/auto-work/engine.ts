@@ -853,13 +853,21 @@ async function settleAutoWorkRun(params: {
 			sameRunAborts < MAX_SAME_RUN_ABORT_RETRIES
 		) {
 			sameRunAborts++;
+			// T-129: name the violated TTSR rule(s) in the retry prompt instead of
+			// a generic "try again" — the generic prompt doesn't steer the agent
+			// away from the pattern that triggered the abort, so TTSR can just
+			// fire again on the same turn.
+			const violatedRules = terminal.injectedRules;
+			const continuationPrompt =
+				violatedRules && violatedRules.length > 0
+					? `El turno fue interrumpido por las reglas TTSR: ${violatedRules.join(", ")}. Evita ese patrón en este turno y continúa el trabajo.`
+					: `El turno anterior fue interrumpido inesperadamente. Revisa el estado del worktree y continúa el trabajo desde donde lo dejaste.`;
 			log.warn(
-				`run ${runId}: turn aborted unexpectedly — sending continuation prompt (same-run retry ${sameRunAborts}/${MAX_SAME_RUN_ABORT_RETRIES})`,
+				violatedRules && violatedRules.length > 0
+					? `run ${runId}: turn aborted by TTSR rule(s) [${violatedRules.join(", ")}] — sending targeted continuation prompt (same-run retry ${sameRunAborts}/${MAX_SAME_RUN_ABORT_RETRIES})`
+					: `run ${runId}: turn aborted unexpectedly — sending continuation prompt (same-run retry ${sameRunAborts}/${MAX_SAME_RUN_ABORT_RETRIES})`,
 			);
-			currentStartTurn = () =>
-				session.prompt(
-					`El turno anterior fue interrumpido inesperadamente. Revisa el estado del worktree y continúa el trabajo desde donde lo dejaste.`,
-				);
+			currentStartTurn = () => session.prompt(continuationPrompt);
 		}
 	} while (currentStartTurn !== undefined);
 
@@ -1261,10 +1269,16 @@ async function resumeOrRetireAutoWorkRun(
 	});
 }
 
-type AutoWorkTerminalResult =
+type AutoWorkTerminalResult = (
 	| { outcome: "completed" }
 	| { outcome: "failed"; failureReason: string }
-	| { outcome: "timed_out" };
+	| { outcome: "timed_out" }
+) & {
+	/** Rule names TTSR injected before the terminal event fired (T-129). Only
+	 *  ever populated on an aborted turn — used to build a same-run retry
+	 *  prompt that names the rules instead of a generic continuation. */
+	injectedRules?: string[];
+};
 
 /**
  * `stopReason` values meaning the model paused mid-task to invoke a tool,
@@ -1326,6 +1340,20 @@ function terminalOutcomeFromEvent(event: unknown): AutoWorkTerminalResult | unde
 	return { outcome: "failed", failureReason: `agent turn ended with stop reason: ${stopReason}` };
 }
 
+/**
+ * Extracts rule names from a `ttsr_injection` event (T-129). Distinct from
+ * the `ttsrInterruption` check in `terminalOutcomeFromEvent` above: that one
+ * only recognizes TTSR's own abort of the *live* stream, while this reads
+ * the structured event TTSR emits alongside it, letting the same-run retry
+ * name the rules that fired instead of sending a generic continuation.
+ */
+function ttsrInjectedRulesFromEvent(event: unknown): string[] | undefined {
+	if (!event || typeof event !== "object" || !("type" in event)) return undefined;
+	if (event.type !== "ttsr_injection") return undefined;
+	if (!("injectedRules" in event) || !Array.isArray(event.injectedRules)) return undefined;
+	return event.injectedRules.filter((rule): rule is string => typeof rule === "string");
+}
+
 
 /**
  * Wait for a terminal event while retaining the exact failure condition for
@@ -1341,18 +1369,27 @@ function waitForAutoWorkSessionTerminalResult(
 	const { promise, resolve } = Promise.withResolvers<AutoWorkTerminalResult>();
 	let settled = false;
 	let unsubscribe: (() => void) | undefined;
+	// TTSR aborts a stream, injects the matched rule(s), and retries within the
+	// same agent turn (see the `ttsrInterruption` check in
+	// `terminalOutcomeFromEvent` above). Accumulating every `ttsr_injection`
+	// seen before the real terminal event lets `settleAutoWorkRun` build a
+	// same-run retry prompt that names the violated rules (T-129).
+	const injectedRules: string[] = [];
 	const finish = (result: AutoWorkTerminalResult) => {
 		if (settled) return;
 		settled = true;
 		clearTimeout(timer);
 		unsubscribe?.();
-		resolve(result);
+		resolve(injectedRules.length > 0 ? { ...result, injectedRules: [...injectedRules] } : result);
 	};
 	const timer = setTimeout(() => finish({ outcome: "timed_out" }), timeoutMs);
 	// Bun timers expose `unref`, unlike browser numeric timer ids.
 	const unrefTimer = timer as typeof timer & { unref?: () => void };
 	unrefTimer.unref?.();
 	unsubscribe = handle.subscribe((event) => {
+		for (const rule of ttsrInjectedRulesFromEvent(event) ?? []) {
+			if (!injectedRules.includes(rule)) injectedRules.push(rule);
+		}
 		const result = terminalOutcomeFromEvent(event);
 		if (result) finish(result);
 	});
