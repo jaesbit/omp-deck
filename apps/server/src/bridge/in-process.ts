@@ -4,6 +4,7 @@ import {
 	createAgentSession,
 	ModelRegistry,
 	SessionManager,
+	Settings,
 	settings as ompSettings,
 } from "@oh-my-pi/pi-coding-agent";
 import type { AgentSession, CreateAgentSessionResult, SessionEntry } from "@oh-my-pi/pi-coding-agent";
@@ -179,6 +180,49 @@ export function buildSessionSystemPrompt(
 	return [preludeOrOverride, ...(profilePrelude ? [profilePrelude] : []), ...(append ? [append] : []), ...defaults];
 }
 
+/**
+ * Builds the isolated per-session `Settings` instance handed to
+ * `createAgentSession` (T-117, AgentProfile phase 2). Every deck session gets
+ * its own instance via `Settings.loadIsolated` so runtime overrides — the
+ * deck's own `title.refreshOnReplan` pin and any AgentProfile phase-2 fields
+ * (`settingsOverrides`) — never leak into the process-wide singleton or into
+ * concurrent sessions hosted by the same process.
+ *
+ * The singleton is still seeded (idempotently) because singleton consumers
+ * predating isolation remain: `generateTitleOnline` and slash-command
+ * execution read the `settings` proxy, and before T-117 the first
+ * `createAgentSession` call without `options.settings` initialized it as a
+ * side effect.
+ *
+ * `agentDir` is a test seam only; production resolves the SDK default
+ * (`OMP_AGENT_DIR` env or `~/.omp/agent`), same as the singleton.
+ */
+export async function loadSessionSettings(
+	cwd: string,
+	settingsOverrides?: Record<string, unknown>,
+	agentDir?: string,
+): Promise<Settings> {
+	const dirOpt = agentDir ? { agentDir } : {};
+	await Settings.init({ cwd, ...dirOpt });
+	// T-89: pin the session title after its initial capture. The SDK's
+	// `title.refreshOnReplan` (default true) regenerates the title with
+	// source "auto" on every todo-init, so titles kept shifting in the
+	// sessions view while a session was active. Load-time override on the
+	// isolated instance only — never persisted, so the user's own omp CLI
+	// settings are untouched (migrated here from `attach()` by T-117).
+	const overrides: Record<string, unknown> = {
+		...settingsOverrides,
+		// Deck-owned pin wins: spread AFTER caller overrides so no profile can
+		// silently undo it.
+		"title.refreshOnReplan": false,
+	};
+	return Settings.loadIsolated({
+		cwd,
+		...dirOpt,
+		overrides: overrides as NonNullable<Parameters<typeof Settings.loadIsolated>[0]>["overrides"],
+	});
+}
+
 /** Custom session-entry type used to durably label a session with the
  *  AgentProfile applied at creation (T-115). Written once via
  *  `sessionManager.appendCustomEntry` in `createSession()`; read back by
@@ -265,6 +309,9 @@ export class InProcessAgentBridge implements AgentBridge {
 	async createSession(opts: CreateSessionOpts): Promise<SessionHandle> {
 		const sessionManager = SessionManager.create(opts.cwd);
 		const modelRegistry = await this.ensureModelRegistry();
+		// T-117: isolated per-session settings (title pin + AgentProfile
+		// phase-2 overrides) so no session contaminates another or the singleton.
+		const sessionSettings = await loadSessionSettings(opts.cwd, opts.settingsOverrides);
 		const result = await createAgentSession({
 			cwd: opts.cwd,
 			sessionManager,
@@ -273,6 +320,7 @@ export class InProcessAgentBridge implements AgentBridge {
 			// Skip eval-tool Python warmup on session create. On Windows this otherwise
 			// flashes a python.exe console window each turn-zero; on demand spawn is fine.
 			skipPythonPreflight: true,
+			settings: sessionSettings,
 			...(opts.internal
 				? {
 					disableExtensionDiscovery: true,
@@ -344,12 +392,16 @@ export class InProcessAgentBridge implements AgentBridge {
 		const sessionManager = await SessionManager.open(opts.sessionPath);
 		const cwd = (sessionManager.getCwd?.() as string | undefined) ?? process.cwd();
 		const modelRegistry = await this.ensureModelRegistry();
+		// T-117: resumed sessions get the same isolated settings treatment as
+		// fresh ones (no profile overrides — profiles are creation-time-only).
+		const sessionSettings = await loadSessionSettings(cwd);
 		const result = await createAgentSession({
 			cwd,
 			sessionManager,
 			modelRegistry,
 			authStorage: modelRegistry.authStorage,
 			skipPythonPreflight: true,
+			settings: sessionSettings,
 			systemPrompt: (defaults) => buildSessionSystemPrompt(getEffectivePrelude(), undefined, opts.systemPromptAppend, defaults),
 			hasUI: true,
 		});
@@ -695,12 +747,10 @@ export class InProcessAgentBridge implements AgentBridge {
 		const uiBridge = new ExtensionUIBridge(sessionId);
 		// Internal backend sessions expose no interactive UI to SDK tools.
 		setToolUIContext(uiBridge, hasUI);
-		// T-89: pin the session title after its initial capture. The SDK's
-		// `title.refreshOnReplan` (default true) regenerates the title with
-		// source "auto" on every todo-init, so titles kept shifting in the
-		// sessions view while a session was active. Runtime override only —
-		// never persisted, so the user's own omp CLI settings are untouched.
-		session.settings.override("title.refreshOnReplan", false);
+		// The session's `Settings` instance (including the T-89
+		// `title.refreshOnReplan` pin) is built per session by
+		// `loadSessionSettings()` and injected via `createAgentSession`'s
+		// `settings` option — nothing here touches process-wide settings (T-117).
 
 		// Drives the plan-role model override (T-30). A single typed view of the
 		// session, read/written through the controller. `setModelTemporary` swaps

@@ -6,14 +6,15 @@
  *   PATCH  /agent-profiles/:id        partial update — `null` clears a field, omitted leaves it
  *   DELETE /agent-profiles/:id
  *
- * Phase 1 only: `permissions` and `subagents.{disabledAgents,agentModelOverrides}`
- * persist in the protocol schema but are rejected here with 400 until the
- * isolated-Settings plumbing lands (kb://projects/omp-deck/agent-profile-contract.md).
+ * Phase 2 (T-117): `permissions` and `subagents.{disabledAgents,agentModelOverrides}`
+ * are accepted and validated here; at launch they map to SDK setting paths applied on
+ * the session's isolated `Settings` instance (kb://projects/omp-deck/agent-profile-contract.md).
  */
 
 import * as path from "node:path";
 import { Hono } from "hono";
 import type {
+	AgentProfilePermissions,
 	AgentProfileSubagents,
 	AgentProfileTools,
 	CreateAgentProfileRequest,
@@ -124,17 +125,49 @@ function isToolsShape(value: unknown): value is AgentProfileTools {
 	);
 }
 
-/** Validates the common `subagents` shape (spawns only — phase-2 fields
- *  rejected). Returns an error message, or `undefined` when valid. */
+/** Validates the `subagents` shape. Returns an error message, or `undefined`
+ *  when valid. */
 function validateSubagentsShape(subagents: AgentProfileSubagents): string | undefined {
 	if (subagents.spawns !== undefined && typeof subagents.spawns !== "string") {
 		return "subagents.spawns must be a string";
 	}
-	if (subagents.disabledAgents !== undefined) {
-		return "subagents.disabledAgents is not supported yet (phase 2)";
+	if (
+		subagents.disabledAgents !== undefined &&
+		(!Array.isArray(subagents.disabledAgents) || !subagents.disabledAgents.every((a) => typeof a === "string"))
+	) {
+		return "subagents.disabledAgents must be an array of strings";
 	}
 	if (subagents.agentModelOverrides !== undefined) {
-		return "subagents.agentModelOverrides is not supported yet (phase 2)";
+		const o = subagents.agentModelOverrides;
+		if (typeof o !== "object" || o === null || Array.isArray(o) || !Object.values(o).every((v) => typeof v === "string")) {
+			return "subagents.agentModelOverrides must be a record of agent name to model selector strings";
+		}
+	}
+	return undefined;
+}
+
+const APPROVAL_MODES: Record<string, true> = { "always-ask": true, write: true, yolo: true };
+const APPROVAL_POLICIES: Record<string, true> = { allow: true, prompt: true, deny: true };
+
+/** Validates the `permissions` shape (T-117). Returns an error message, or
+ *  `undefined` when valid. */
+function validatePermissionsShape(permissions: AgentProfilePermissions): string | undefined {
+	if (typeof permissions !== "object" || permissions === null || Array.isArray(permissions)) {
+		return "permissions must be an object";
+	}
+	if (permissions.approvalMode !== undefined && APPROVAL_MODES[permissions.approvalMode] !== true) {
+		return "permissions.approvalMode must be one of: always-ask, write, yolo";
+	}
+	if (permissions.toolApproval !== undefined) {
+		const t = permissions.toolApproval;
+		if (
+			typeof t !== "object" ||
+			t === null ||
+			Array.isArray(t) ||
+			!Object.values(t).every((v) => typeof v === "string" && APPROVAL_POLICIES[v] === true)
+		) {
+			return "permissions.toolApproval must be a record of tool name to allow | prompt | deny";
+		}
 	}
 	return undefined;
 }
@@ -170,7 +203,10 @@ function validateCreateShape(body: CreateAgentProfileRequest): string | undefine
 		if (err) return err;
 	}
 
-	if (body.permissions !== undefined) return "permissions is not supported yet (phase 2)";
+	if (body.permissions !== undefined) {
+		const err = validatePermissionsShape(body.permissions);
+		if (err) return err;
+	}
 
 	return undefined;
 }
@@ -208,10 +244,9 @@ function validateUpdateShape(body: UpdateAgentProfileRequest): string | undefine
 		if (err) return err;
 	}
 
-	// `permissions: null` is a no-op clear of an always-unset phase-2 field —
-	// only an actual (non-null) payload is rejected.
 	if (body.permissions !== undefined && body.permissions !== null) {
-		return "permissions is not supported yet (phase 2)";
+		const err = validatePermissionsShape(body.permissions);
+		if (err) return err;
 	}
 
 	return undefined;

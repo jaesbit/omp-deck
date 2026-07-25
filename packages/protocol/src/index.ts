@@ -139,10 +139,10 @@ export interface ListWorkspacePreferencesResponse {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Agent profiles (T-43/T-115) — named, declarative chat profiles applied at
-// session creation. Phase 1: identity, model, thinking, prelude, tools,
-// subagents.spawns. Phase 2 (permissions, subagents.disabledAgents /
-// agentModelOverrides) persist in the schema but are rejected by the routes
-// with 400 until isolated per-session Settings plumbing lands
+// session creation. Phase 1 (T-115): identity, model, thinking, prelude,
+// tools, subagents.spawns. Phase 2 (T-117): permissions and
+// subagents.disabledAgents / agentModelOverrides, applied at launch as SDK
+// setting-path overrides on the session's isolated Settings instance
 // (kb://projects/omp-deck/agent-profile-contract.md).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -155,16 +155,16 @@ export interface AgentProfileTools {
 export interface AgentProfileSubagents {
 	/** SDK spawn policy string (default "*"). "" or "none" forbids spawns. */
 	spawns?: string;
-	/** Phase 2: agent names removed from the task-tool roster. Rejected with 400 until phase 2. */
+	/** Agent names removed from the task-tool roster (SDK `task.disabledAgents`, T-117). */
 	disabledAgents?: string[];
-	/** Phase 2: per-agent model overrides (agent name → model selector). Rejected with 400 until phase 2. */
+	/** Per-agent model overrides, agent name → model selector (SDK `task.agentModelOverrides`, T-117). */
 	agentModelOverrides?: Record<string, string>;
 }
 
 export interface AgentProfilePermissions {
-	/** Phase 2: maps to SDK `tools.approvalMode`. Rejected with 400 until phase 2. */
+	/** Maps to SDK `tools.approvalMode` (T-117). */
 	approvalMode?: "always-ask" | "write" | "yolo";
-	/** Phase 2: per-tool decisions, maps to SDK `tools.approval`. Rejected with 400 until phase 2. */
+	/** Per-tool decisions, maps to SDK `tools.approval` (T-117). */
 	toolApproval?: Record<string, "allow" | "prompt" | "deny">;
 }
 
@@ -195,7 +195,7 @@ export interface AgentProfile {
 	tools?: AgentProfileTools;
 	/** Subagent policy. */
 	subagents?: AgentProfileSubagents;
-	/** Permission policy. Phase 2 — see the section doc comment above. */
+	/** Permission policy (T-117), applied via per-session isolated settings. */
 	permissions?: AgentProfilePermissions;
 	createdAt: string;
 	updatedAt: string;

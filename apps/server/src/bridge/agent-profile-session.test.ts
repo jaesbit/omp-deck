@@ -18,10 +18,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { SessionManager } from "@oh-my-pi/pi-coding-agent";
+import { SessionManager, Settings } from "@oh-my-pi/pi-coding-agent";
+import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { SessionSnapshot } from "@omp-deck/protocol";
 
-import { buildSessionSystemPrompt, InProcessAgentBridge, type InProcessSessionHandle } from "./in-process.ts";
+import {
+	buildSessionSystemPrompt,
+	InProcessAgentBridge,
+	type InProcessSessionHandle,
+	loadSessionSettings,
+} from "./in-process.ts";
 
 describe("buildSessionSystemPrompt — block ordering (T-115)", () => {
 	test("prelude only, no profile prelude, no append", () => {
@@ -134,5 +140,73 @@ describe("InProcessSessionHandle.snapshot() — applied profile label (T-115)", 
 		const handle = await buildHandle(sessionManager);
 		const snap = (await handle.snapshot()) as SessionSnapshot;
 		expect(snap.profile).toBeUndefined();
+	});
+});
+
+describe("loadSessionSettings — isolated per-session Settings (T-117)", () => {
+	let tmpDir: string;
+	let agentDir: string;
+
+	beforeEach(() => {
+		resetSettingsForTest();
+		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-deck-session-settings-"));
+		agentDir = path.join(tmpDir, "agent");
+	});
+
+	afterEach(() => {
+		resetSettingsForTest();
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	});
+
+	test("returns an isolated instance (never the singleton) with the T-89 title pin applied", async () => {
+		const isolated = await loadSessionSettings(tmpDir, undefined, agentDir);
+		// The singleton stays seeded for legacy proxy consumers, but the
+		// session instance is a different object with its own override layer.
+		expect(Settings.instance).not.toBe(isolated);
+		expect(isolated.get("title.refreshOnReplan")).toBe(false);
+		expect(Settings.instance.get("title.refreshOnReplan")).toBe(true);
+	});
+
+	test("applies AgentProfile phase-2 overrides to its session only (concurrent-session blast radius)", async () => {
+		const withProfile = await loadSessionSettings(
+			tmpDir,
+			{
+				"tools.approvalMode": "always-ask",
+				"tools.approval": { bash: "deny" },
+				"task.disabledAgents": ["reviewer"],
+				"task.agentModelOverrides": { scout: "gpt" },
+			},
+			agentDir,
+		);
+		const plain = await loadSessionSettings(tmpDir, undefined, agentDir);
+
+		expect(withProfile.get("tools.approvalMode")).toBe("always-ask");
+		expect(withProfile.isConfigured("tools.approvalMode")).toBe(true);
+		expect(withProfile.get("tools.approval")).toEqual({ bash: "deny" });
+		expect(withProfile.get("task.disabledAgents")).toEqual(["reviewer"]);
+		expect(withProfile.get("task.agentModelOverrides")).toEqual({ scout: "gpt" });
+
+		// A concurrent session without a profile keeps every SDK default.
+		expect(plain.get("tools.approvalMode")).toBe("yolo");
+		expect(plain.isConfigured("tools.approvalMode")).toBe(false);
+		expect(plain.get("task.disabledAgents")).toEqual([]);
+
+		// The process singleton is untouched by either session.
+		expect(Settings.instance.isConfigured("tools.approvalMode")).toBe(false);
+		expect(Settings.instance.get("task.disabledAgents")).toEqual([]);
+	});
+
+	test("runtime overrides on one session never leak into another or the singleton", async () => {
+		const a = await loadSessionSettings(tmpDir, undefined, agentDir);
+		const b = await loadSessionSettings(tmpDir, undefined, agentDir);
+		a.override("tools.approvalMode", "always-ask");
+		expect(a.get("tools.approvalMode")).toBe("always-ask");
+		expect(b.get("tools.approvalMode")).toBe("yolo");
+		expect(Settings.instance.isConfigured("tools.approvalMode")).toBe(false);
+	});
+
+	test("the deck-owned title pin wins over caller-provided settingsOverrides", async () => {
+		const isolated = await loadSessionSettings(tmpDir, { "title.refreshOnReplan": true }, agentDir);
+		expect(isolated.get("title.refreshOnReplan")).toBe(false);
 	});
 });

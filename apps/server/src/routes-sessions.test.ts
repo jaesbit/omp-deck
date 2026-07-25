@@ -407,8 +407,47 @@ describe("POST /sessions — profileId (T-115)", () => {
 		expect(createCalls[0]?.spawns).toBeUndefined();
 		expect(createCalls[0]?.profilePrelude).toBeUndefined();
 		expect(createCalls[0]?.appliedProfile).toBeUndefined();
+		expect(createCalls[0]?.settingsOverrides).toBeUndefined();
 		const body = (await res.json()) as CreateSessionResponse;
 		expect(body.profile).toBeUndefined();
+	});
+	test("maps phase-2 permissions and subagent fields to settingsOverrides (T-117)", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({
+			name: "Phase2 Profile",
+			permissions: { approvalMode: "always-ask", toolApproval: { bash: "deny" } },
+			subagents: { disabledAgents: ["reviewer"], agentModelOverrides: { scout: "gpt" } },
+		});
+
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd, profileId: profile.id }),
+		});
+		expect(res.status).toBe(200);
+		expect(createCalls[0]?.settingsOverrides).toEqual({
+			"tools.approvalMode": "always-ask",
+			"tools.approval": { bash: "deny" },
+			"task.disabledAgents": ["reviewer"],
+			"task.agentModelOverrides": { scout: "gpt" },
+		});
+	});
+
+	test("a profile without phase-2 fields omits settingsOverrides entirely", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({
+			name: "Phase1 Only",
+			tools: { allow: ["read"] },
+			subagents: { spawns: "" },
+		});
+
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd, profileId: profile.id }),
+		});
+		expect(res.status).toBe(200);
+		expect(createCalls[0]?.settingsOverrides).toBeUndefined();
 	});
 });
 
