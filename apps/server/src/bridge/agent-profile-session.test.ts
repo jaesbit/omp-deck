@@ -141,6 +141,32 @@ describe("InProcessSessionHandle.snapshot() — applied profile label (T-115)", 
 		const snap = (await handle.snapshot()) as SessionSnapshot;
 		expect(snap.profile).toBeUndefined();
 	});
+
+	test("snapshot().profile surfaces the creation-time-resolved model/thinking (T-116)", async () => {
+		const sessionManager = SessionManager.create("/tmp/project", sessionDir);
+		sessionManager.appendCustomEntry("agent_profile_applied", {
+			id: "ap_abc123",
+			name: "Careful Reviewer",
+			model: { provider: "anthropic", id: "claude-x" },
+			thinking: "high",
+		});
+		const handle = await buildHandle(sessionManager);
+		const snap = (await handle.snapshot()) as SessionSnapshot;
+		expect(snap.profile).toEqual({
+			id: "ap_abc123",
+			name: "Careful Reviewer",
+			appliedModel: { provider: "anthropic", id: "claude-x" },
+			appliedThinking: "high",
+		});
+	});
+
+	test("a pre-T-116 entry with only {id, name} yields no appliedModel/appliedThinking", async () => {
+		const sessionManager = SessionManager.create("/tmp/project", sessionDir);
+		sessionManager.appendCustomEntry("agent_profile_applied", { id: "ap_legacy", name: "Legacy Profile" });
+		const handle = await buildHandle(sessionManager);
+		const snap = (await handle.snapshot()) as SessionSnapshot;
+		expect(snap.profile).toEqual({ id: "ap_legacy", name: "Legacy Profile" });
+	});
 });
 
 describe("loadSessionSettings — isolated per-session Settings (T-117)", () => {

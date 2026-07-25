@@ -59,6 +59,7 @@ export function initSession(snapshot: SessionSnapshot): SessionUi {
 		pendingPlanApproval: snapshot.pendingPlanApproval,
 		pendingPlanExecution: snapshot.pendingPlanExecution,
 		goalMode: snapshot.goalMode,
+		profile: snapshot.profile,
 	};
 	const base = snapshot.messagesStartIndex ?? 0;
 	state.historyStartIndex = base;
@@ -192,6 +193,7 @@ export function applyEvent(state: SessionUi, event: AgentSessionEventJson): Sess
 				model: snap.model,
 				sessionName: snap.sessionName,
 				thinkingLevel: snap.thinkingLevel,
+				profile: snap.profile,
 			};
 		}
 

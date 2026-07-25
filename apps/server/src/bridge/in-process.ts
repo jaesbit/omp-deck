@@ -32,6 +32,7 @@ import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-c
 import type {
 	AgentMessageJson,
 	AgentSessionEventJson,
+	AppliedAgentProfile,
 	ContextUsage,
 	ExtUiDialogResponse,
 	ImageAttachment,
@@ -231,9 +232,13 @@ export async function loadSessionSettings(
 const AGENT_PROFILE_ENTRY_TYPE = "agent_profile_applied";
 
 /** Scans persisted session entries for the most recently applied AgentProfile
- *  label. Defensive against fixture/stub `sessionManager`s used in tests that
- *  don't implement `getEntries()` — returns `undefined` rather than throwing. */
-function readAppliedProfile(sessionManager: SessionManager): { id: string; name: string } | undefined {
+ *  label plus its creation-time-resolved model/thinking snapshot (T-116),
+ *  when present — older entries written before T-116 only carry `{id, name}`,
+ *  so `appliedModel`/`appliedThinking` stay absent for those and the header
+ *  simply shows no divergence marker. Defensive against fixture/stub
+ *  `sessionManager`s used in tests that don't implement `getEntries()` —
+ *  returns `undefined` rather than throwing. */
+function readAppliedProfile(sessionManager: SessionManager): AppliedAgentProfile | undefined {
 	if (typeof sessionManager.getEntries !== "function") return undefined;
 	let entries: SessionEntry[];
 	try {
@@ -248,9 +253,21 @@ function readAppliedProfile(sessionManager: SessionManager): { id: string; name:
 		if (typeof data !== "object" || data === null) continue;
 		if (!("id" in data) || !("name" in data)) continue;
 		if (typeof data.id !== "string" || typeof data.name !== "string") continue;
-		return { id: data.id, name: data.name };
+		const out: AppliedAgentProfile = { id: data.id, name: data.name };
+		if ("model" in data && isModelRefShape(data.model)) out.appliedModel = data.model;
+		if ("thinking" in data && typeof data.thinking === "string") out.appliedThinking = data.thinking;
+		return out;
 	}
 	return undefined;
+}
+
+function isModelRefShape(value: unknown): value is ModelRef {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		typeof (value as Record<string, unknown>).provider === "string" &&
+		typeof (value as Record<string, unknown>).id === "string"
+	);
 }
 
 

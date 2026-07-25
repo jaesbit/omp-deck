@@ -247,6 +247,8 @@ interface StoreState {
 		planMode?: boolean;
 		/** Thinking level for session creation (T-73). */
 		thinking?: string;
+		/** AgentProfile to launch with (T-116). Mutually exclusive with `resumeFromPath`. */
+		profileId?: string;
 	}): Promise<string>;
 	/**
 	 * Fork a new session rooted at `entryId`'s history in `sessionId` (T-31).
@@ -454,6 +456,7 @@ export const useStore = create<StoreState>()(
 				...(opts.model ? { model: opts.model } : {}),
 				...(opts.planMode ? { planMode: true } : {}),
 				...(opts.thinking ? { thinking: opts.thinking } : {}),
+				...(opts.profileId ? { profileId: opts.profileId } : {}),
 			});
 			const previousActiveId = get().activeId;
 			if (previousActiveId && previousActiveId !== created.sessionId && !get().watchingSessionCounts.has(previousActiveId)) {

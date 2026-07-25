@@ -32,6 +32,7 @@ import { DelegationSection } from "@/components/settings/DelegationSection";
 import { PoliciesSection } from "@/components/settings/PoliciesSection";
 import { AdvisorsSection } from "@/components/settings/AdvisorsSection";
 import { AgentPickerModal, shortWorkspacePath } from "@/components/settings/AgentPickerModals";
+import { AgentProfilesCard } from "@/components/settings/AgentProfileModals";
 import { api } from "@/lib/api";
 import { autoWorkConfigToRequest } from "@/lib/auto-work-config";
 import { bridgesApi } from "@/lib/bridges-api";
@@ -54,6 +55,7 @@ const SECTIONS = [
 	{ id: "orientation", label: "Internal prompts", description: "System prompts and session lifecycle" },
 	{ id: "appearance", label: "Appearance", description: "Themes, colors, fonts" },
 	{ id: "delegation", label: "Delegation", description: "Subagent concurrency, isolation, integration" },
+	{ id: "agent-profiles", label: "Agent profiles", description: "Global model/thinking/prelude/tools bundles" },
 	{ id: "policies", label: "Policies", description: "Models, retries, fallbacks, context compaction" },
 	{ id: "autowork", label: "Auto Work", description: "Unattended runs — enable, window, spend limits" },
 	{ id: "notifications", label: "Notifications", description: "Idle alerts and quiet hours" },
@@ -120,6 +122,8 @@ export function SettingsView() {
 								<NotificationsSection />
 							) : selected === "delegation" ? (
 								<DelegationSection />
+							) : selected === "agent-profiles" ? (
+								<AgentProfilesSection />
 							) : selected === "policies" ? (
 								<PoliciesSection />
 							) : selected === "autowork" ? (
@@ -893,6 +897,17 @@ function NotificationsSection() {
  * button opens the current effective URL's root in a new tab so the user
  * can confirm it resolves before relying on generated links.
  */
+/** Global-scope host for `AgentProfilesCard` (T-116) — no `defaultProfileId`
+ *  control here, that's a per-workspace concept and lives in
+ *  `ProjectConfigView` instead. */
+function AgentProfilesSection() {
+	return (
+		<div className="mx-auto max-w-2xl">
+			<AgentProfilesCard scope="global" />
+		</div>
+	);
+}
+
 function GeneralSection() {
 	const [current, setCurrent] = useState<DeckBaseUrlResponse | undefined>();
 	const [draft, setDraft] = useState("");

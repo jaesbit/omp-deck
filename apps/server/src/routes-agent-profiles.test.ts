@@ -87,6 +87,19 @@ describe("GET /agent-profiles", () => {
 	});
 });
 
+describe("GET /agent-profiles/builtin-tools (T-116)", () => {
+	test("returns the SDK's builtin-tool roster, not shadowed by the :id param route", async () => {
+		const app = buildAgentProfilesRouter(fakeBridge());
+		const res = await app.request("/agent-profiles/builtin-tools");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { tools: string[] };
+		expect(Array.isArray(body.tools)).toBe(true);
+		expect(body.tools.length).toBeGreaterThan(0);
+		expect(body.tools).toContain("read");
+		expect(body.tools).toContain("bash");
+	});
+});
+
 describe("POST /agent-profiles", () => {
 	test("creates a profile and returns the persisted row", async () => {
 		const app = buildAgentProfilesRouter(fakeBridge([AVAILABLE_MODEL]));

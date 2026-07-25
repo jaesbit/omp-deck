@@ -26,14 +26,17 @@ import { Layout } from "@/components/Layout";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/Button";
 import { AgentPickerModal, WorkspaceDefaultAgentModal } from "@/components/settings/AgentPickerModals";
+import { AgentProfilesCard } from "@/components/settings/AgentProfileModals";
 import { api } from "@/lib/api";
 import { autoWorkConfigToRequest } from "@/lib/auto-work-config";
+import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { usePersistedViewState } from "@/lib/use-persisted-view-state";
 
 const DIFFICULTIES: TaskDifficulty[] = ["hard", "medium", "easy"];
 
 export function ProjectConfigView() {
+	const refreshStoreWorkspaces = useStore((s) => s.refreshWorkspaces);
 	const [searchParams] = useSearchParams();
 	const navigate = useNavigate();
 	const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
@@ -117,6 +120,22 @@ export function ProjectConfigView() {
 		try {
 			await api.setWorkspacePreference(selectedCwd, null, null);
 			await refresh();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		}
+	}
+
+	async function setDefaultProfile(profileId: string | null): Promise<void> {
+		if (!selectedCwd) return;
+		try {
+			// Preserve the existing model default (server requires it explicit,
+			// `null` would clear it); thinking is omitted so it's left untouched.
+			await api.setWorkspacePreference(selectedCwd, selected?.defaultModel ?? null, undefined, profileId);
+			await refresh();
+			// This view keeps its own local `workspaces` state independent of the
+			// app-wide store — SessionLaunchModal reads the store's copy to
+			// preselect a default profile, so it needs its own refresh too.
+			await refreshStoreWorkspaces();
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
 		}
@@ -329,6 +348,14 @@ export function ProjectConfigView() {
 								) : null}
 							</div>
 						</div>
+
+						{/* Agent profiles (T-116) */}
+						<AgentProfilesCard
+							scope="workspace"
+							cwd={selected.cwd}
+							defaultProfileId={selected.defaultProfileId}
+							onSetDefault={setDefaultProfile}
+						/>
 
 						{/* Agents by difficulty */}
 						<div className="rounded-md border border-line bg-paper-2 p-4">

@@ -1,4 +1,9 @@
 import type {
+	AgentProfile,
+	CreateAgentProfileRequest,
+	ListAgentProfilesResponse,
+	ListBuiltinToolsResponse,
+	UpdateAgentProfileRequest,
 	ApplyDelegationArtifactRequest,
 	ApplyDelegationArtifactResponse,
 	AdvisorSettingsResponse,
@@ -207,11 +212,43 @@ export const api = {
 	listWorkspacePreferences(): Promise<ListWorkspacePreferencesResponse> {
 		return request<ListWorkspacePreferencesResponse>("/workspace-preferences");
 	},
-	setWorkspacePreference(cwd: string, model: ModelRef | null, thinking?: string | null): Promise<WorkspacePreference> {
+	setWorkspacePreference(
+		cwd: string,
+		model: ModelRef | null,
+		thinking?: string | null,
+		defaultProfileId?: string | null,
+	): Promise<WorkspacePreference> {
 		return request<WorkspacePreference>(`/workspace-preferences?cwd=${encodeURIComponent(cwd)}`, {
 			method: "PUT",
-			body: JSON.stringify({ model, ...(thinking !== undefined ? { thinking } : {}) }),
+			body: JSON.stringify({
+				model,
+				...(thinking !== undefined ? { thinking } : {}),
+				...(defaultProfileId !== undefined ? { defaultProfileId } : {}),
+			}),
 		});
+	},
+	// ─── Agent profiles (T-43/T-115/T-116) ────────────────────────────────
+	listAgentProfiles(cwd?: string): Promise<ListAgentProfilesResponse> {
+		const q = cwd ? `?cwd=${encodeURIComponent(cwd)}` : "";
+		return request<ListAgentProfilesResponse>(`/agent-profiles${q}`);
+	},
+	listBuiltinTools(): Promise<ListBuiltinToolsResponse> {
+		return request<ListBuiltinToolsResponse>("/agent-profiles/builtin-tools");
+	},
+	createAgentProfile(body: CreateAgentProfileRequest): Promise<AgentProfile> {
+		return request<AgentProfile>("/agent-profiles", {
+			method: "POST",
+			body: JSON.stringify(body),
+		});
+	},
+	updateAgentProfile(id: string, body: UpdateAgentProfileRequest): Promise<AgentProfile> {
+		return request<AgentProfile>(`/agent-profiles/${encodeURIComponent(id)}`, {
+			method: "PATCH",
+			body: JSON.stringify(body),
+		});
+	},
+	deleteAgentProfile(id: string): Promise<{ ok: true }> {
+		return request<{ ok: true }>(`/agent-profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
 	},
 	getAutoWorkConfig(cwd: string): Promise<AutoWorkConfig> {
 		return request<AutoWorkConfig>(`/auto-work/config?cwd=${encodeURIComponent(cwd)}`);

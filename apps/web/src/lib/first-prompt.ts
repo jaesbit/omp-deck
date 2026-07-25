@@ -12,15 +12,17 @@ export async function launchSession(
 		model?: ModelRef;
 		planMode?: boolean;
 		thinking?: string;
+		profileId?: string;
 	}) => Promise<string>,
 	setPendingDraft: (draft: { text: string; sessionId?: string; autoSend?: boolean } | undefined) => void,
-	opts: { cwd: string; model?: ModelRef; planMode: boolean; initialPrompt?: string; thinking?: string },
+	opts: { cwd: string; model?: ModelRef; planMode: boolean; initialPrompt?: string; thinking?: string; profileId?: string },
 ): Promise<string> {
 	const sessionId = await createSession({
 		cwd: opts.cwd,
 		model: opts.model,
 		planMode: opts.planMode,
 		...(opts.thinking ? { thinking: opts.thinking } : {}),
+		...(opts.profileId ? { profileId: opts.profileId } : {}),
 	});
 	if (opts.initialPrompt) {
 		setPendingDraft({

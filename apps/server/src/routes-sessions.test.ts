@@ -339,10 +339,20 @@ describe("POST /sessions — profileId (T-115)", () => {
 		expect(createCalls[0]?.profilePrelude).toBe("Always double-check.");
 		expect(createCalls[0]?.toolNames).toEqual(["read", "grep"]);
 		expect(createCalls[0]?.spawns).toBe("");
-		expect(createCalls[0]?.appliedProfile).toEqual({ id: profile.id, name: "Full Profile" });
+		expect(createCalls[0]?.appliedProfile).toEqual({
+			id: profile.id,
+			name: "Full Profile",
+			model: { provider: "anthropic", id: "claude-good" },
+			thinking: "high",
+		});
 
 		const body = (await res.json()) as CreateSessionResponse;
-		expect(body.profile).toEqual({ id: profile.id, name: "Full Profile" });
+		expect(body.profile).toEqual({
+			id: profile.id,
+			name: "Full Profile",
+			appliedModel: { provider: "anthropic", id: "claude-good" },
+			appliedThinking: "high",
+		});
 	});
 
 	test("an explicit request model wins over the profile's model", async () => {
@@ -494,6 +504,80 @@ describe("PUT /workspace-preferences — T-42", () => {
 		};
 		const entry = workspaces.find((w) => w.cwd === cwd);
 		expect(entry?.defaultModel).toEqual({ provider: "anthropic", id: "claude-good" });
+	});
+
+	test("defaultProfileId (T-116): a matching-cwd profile round-trips and shows up in GET /workspaces", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({ name: "Ws Default", cwd });
+
+		const res = await app.request(`/workspace-preferences?cwd=${encodeURIComponent(cwd)}`, {
+			method: "PUT",
+			body: JSON.stringify({ model: null, defaultProfileId: profile.id }),
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { defaultProfileId?: string };
+		expect(body.defaultProfileId).toBe(profile.id);
+
+		const workspacesRes = await app.request("/workspaces");
+		const { workspaces } = (await workspacesRes.json()) as {
+			workspaces: Array<{ cwd: string; defaultProfileId?: string }>;
+		};
+		expect(workspaces.find((w) => w.cwd === cwd)?.defaultProfileId).toBe(profile.id);
+	});
+
+	test("defaultProfileId (T-116): a global profile (no cwd) is also accepted", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({ name: "Global Default" });
+
+		const res = await app.request(`/workspace-preferences?cwd=${encodeURIComponent(cwd)}`, {
+			method: "PUT",
+			body: JSON.stringify({ model: null, defaultProfileId: profile.id }),
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { defaultProfileId?: string };
+		expect(body.defaultProfileId).toBe(profile.id);
+	});
+
+	test("defaultProfileId (T-116): 404-equivalent 400 on an unknown profile id", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const res = await app.request(`/workspace-preferences?cwd=${encodeURIComponent(cwd)}`, {
+			method: "PUT",
+			body: JSON.stringify({ model: null, defaultProfileId: "ap_does_not_exist" }),
+		});
+		expect(res.status).toBe(400);
+	});
+
+	test("defaultProfileId (T-116): rejects a profile scoped to a different workspace", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({ name: "Elsewhere", cwd: "/tmp/some-other-project" });
+		const res = await app.request(`/workspace-preferences?cwd=${encodeURIComponent(cwd)}`, {
+			method: "PUT",
+			body: JSON.stringify({ model: null, defaultProfileId: profile.id }),
+		});
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: string };
+		expect(body.error).toMatch(/different workspace/);
+	});
+
+	test("defaultProfileId: null clears the pointer", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({ name: "Clearable", cwd });
+		await app.request(`/workspace-preferences?cwd=${encodeURIComponent(cwd)}`, {
+			method: "PUT",
+			body: JSON.stringify({ model: null, defaultProfileId: profile.id }),
+		});
+		const res = await app.request(`/workspace-preferences?cwd=${encodeURIComponent(cwd)}`, {
+			method: "PUT",
+			body: JSON.stringify({ model: null, defaultProfileId: null }),
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { defaultProfileId?: string };
+		expect(body.defaultProfileId).toBeUndefined();
 	});
 });
 
