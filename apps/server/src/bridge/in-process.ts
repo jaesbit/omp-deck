@@ -6,7 +6,7 @@ import {
 	SessionManager,
 	settings as ompSettings,
 } from "@oh-my-pi/pi-coding-agent";
-import type { AgentSession, CreateAgentSessionResult } from "@oh-my-pi/pi-coding-agent";
+import type { AgentSession, CreateAgentSessionResult, SessionEntry } from "@oh-my-pi/pi-coding-agent";
 import { parseConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/thinking";
 import { generateTitleOnline } from "@oh-my-pi/pi-coding-agent/utils/title-generator";
 import { getLatestTodoPhasesFromEntries } from "@oh-my-pi/pi-coding-agent/tools/todo";
@@ -170,8 +170,43 @@ export function computeUsageRollup(messages: AgentMessageJson[]): UsageRollupWir
  * to inlining at both call sites below — so it's directly unit testable without
  * mocking `createAgentSession` itself.
  */
-export function buildSessionSystemPrompt(preludeOrOverride: string, append: string | undefined, defaults: string[]): string[] {
-	return [preludeOrOverride, ...(append ? [append] : []), ...defaults];
+export function buildSessionSystemPrompt(
+	preludeOrOverride: string,
+	profilePrelude: string | undefined,
+	append: string | undefined,
+	defaults: string[],
+): string[] {
+	return [preludeOrOverride, ...(profilePrelude ? [profilePrelude] : []), ...(append ? [append] : []), ...defaults];
+}
+
+/** Custom session-entry type used to durably label a session with the
+ *  AgentProfile applied at creation (T-115). Written once via
+ *  `sessionManager.appendCustomEntry` in `createSession()`; read back by
+ *  `readAppliedProfile()` so the label survives resume / process restart —
+ *  `resumeSession` never re-supplies a profile (creation-time-only). */
+const AGENT_PROFILE_ENTRY_TYPE = "agent_profile_applied";
+
+/** Scans persisted session entries for the most recently applied AgentProfile
+ *  label. Defensive against fixture/stub `sessionManager`s used in tests that
+ *  don't implement `getEntries()` — returns `undefined` rather than throwing. */
+function readAppliedProfile(sessionManager: SessionManager): { id: string; name: string } | undefined {
+	if (typeof sessionManager.getEntries !== "function") return undefined;
+	let entries: SessionEntry[];
+	try {
+		entries = sessionManager.getEntries();
+	} catch {
+		return undefined;
+	}
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		if (entry === undefined || entry.type !== "custom" || entry.customType !== AGENT_PROFILE_ENTRY_TYPE) continue;
+		const data = entry.data;
+		if (typeof data !== "object" || data === null) continue;
+		if (!("id" in data) || !("name" in data)) continue;
+		if (typeof data.id !== "string" || typeof data.name !== "string") continue;
+		return { id: data.id, name: data.name };
+	}
+	return undefined;
 }
 
 
@@ -245,7 +280,8 @@ export class InProcessAgentBridge implements AgentBridge {
 					enableLsp: false,
 				}
 				: {}),
-			systemPrompt: (defaults) => buildSessionSystemPrompt(opts.systemPromptOverride ?? getEffectivePrelude(), opts.systemPromptAppend, defaults),
+			systemPrompt: (defaults) =>
+				buildSessionSystemPrompt(opts.systemPromptOverride ?? getEffectivePrelude(), opts.profilePrelude, opts.systemPromptAppend, defaults),
 			// Backend one-shots never surface or wait on interactive UI.
 			hasUI: !opts.internal,
 			// `opts.model` is a ModelRef ({provider,id}); the SDK's `model` option expects a
@@ -258,9 +294,17 @@ export class InProcessAgentBridge implements AgentBridge {
 				: {}),
 			// Forward thinking level if provided (T-73). Parse from string to ConfiguredThinkingLevel.
 			...(opts.thinking ? { thinkingLevel: parseConfiguredThinkingLevel(opts.thinking) } : {}),
+			// AgentProfile phase 1 (T-115): builtin-tool whitelist + subagent spawn policy.
+			...(opts.toolNames ? { toolNames: opts.toolNames } : {}),
+			...(opts.spawns !== undefined ? { spawns: opts.spawns } : {}),
 		});
 
 		const session = result.session;
+		// T-115: durably label this session with the applied AgentProfile so
+		// `snapshot()` can surface it even after resume / process restart.
+		if (opts.appliedProfile) {
+			sessionManager.appendCustomEntry(AGENT_PROFILE_ENTRY_TYPE, opts.appliedProfile);
+		}
 		const ext = result.extensionsResult;
 		log.info(
 			`createAgentSession: ${ext?.extensions?.length ?? 0} extensions loaded, ${ext?.errors?.length ?? 0} errors`,
@@ -306,7 +350,7 @@ export class InProcessAgentBridge implements AgentBridge {
 			modelRegistry,
 			authStorage: modelRegistry.authStorage,
 			skipPythonPreflight: true,
-			systemPrompt: (defaults) => buildSessionSystemPrompt(getEffectivePrelude(), opts.systemPromptAppend, defaults),
+			systemPrompt: (defaults) => buildSessionSystemPrompt(getEffectivePrelude(), undefined, opts.systemPromptAppend, defaults),
 			hasUI: true,
 		});
 		const session = result.session;
@@ -1267,6 +1311,8 @@ export class InProcessSessionHandle implements SessionHandle {
 		const goalMode = this.goalBridge.getContext();
 		if (goalMode) snap.goalMode = goalMode;
 		if (this.shadowQueue.length > 0) snap.queuedPrompts = [...this.shadowQueue];
+		const appliedProfile = readAppliedProfile(this.sessionManager);
+		if (appliedProfile) snap.profile = appliedProfile;
 		return snap;
 	}
 

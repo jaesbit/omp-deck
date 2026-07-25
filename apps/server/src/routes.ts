@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type {
 	AddWorkspaceRequest,
 	AgentMessageJson,
+	AgentProfile,
 	CreateSessionRequest,
 	CreateSessionResponse,
 	GetSessionHandoffSuccessorResponse,
@@ -30,6 +31,7 @@ import { getBuildInfo, getUptimeSecs } from "./build-info.ts";
 import { getUpdateCheck } from "./update-check.ts";
 import type { AgentBridge, SessionHandle } from "./bridge/types.ts";
 import { getWorkspacePreference, listWorkspacePreferences, setWorkspacePreference } from "./db/workspace-preferences.ts";
+import { getAgentProfile } from "./db/agent-profiles.ts";
 import { getTask } from "./db/tasks.ts";
 import { getTaskRewriteModel, getExtraWorkspaces, setExtraWorkspaces, getHiddenWorkspaces, setHiddenWorkspaces } from "./db/server-settings.ts";
 import { resolveIntegrationPrompt } from "./integration-prompts.ts";
@@ -66,6 +68,7 @@ import { buildMemoryRouter } from "./routes-memory.ts";
 import { buildGovernanceRouter } from "./routes-governance.ts";
 
 import { buildAutoWorkRouter } from "./routes-auto-work.ts";
+import { buildAgentProfilesRouter } from "./routes-agent-profiles.ts";
 import type { RoutinesRunner } from "./routines-runner.ts";
 import type { BridgeSupervisor } from "./bridge-supervisor.ts";
 import type { MarketplaceService } from "./marketplace-service.ts";
@@ -399,27 +402,44 @@ export function buildRouter(
 			return c.json({ error: cwdNotAllowedMessage() }, 400);
 		}
 
-		// Model + Plan Mode are creation-time-only options (T-39): a resumed
-		// session keeps its persisted state instead of taking a fresh default,
-		// so combining them with `resumeFromPath` is rejected rather than
-		// silently ignored.
-		if (body.resumeFromPath && (body.model || body.planMode)) {
+		// Model + Plan Mode + profile are creation-time-only options (T-39,
+		// T-115): a resumed session keeps its persisted state instead of taking
+		// a fresh default, so combining them with `resumeFromPath` is rejected
+		// rather than silently ignored.
+		if (body.resumeFromPath && (body.model || body.planMode || body.profileId)) {
 			return c.json(
-				{ error: "model and planMode cannot be combined with resumeFromPath" },
+				{ error: "model, planMode, and profileId cannot be combined with resumeFromPath" },
 				400,
 			);
 		}
 
-		// Resolve the model to apply: explicit request > per-workspace default
-		// (T-42) > undefined (SDK/OMP_MODEL picks its own default). Only when
-		// creating fresh — resume never takes a model.
+		// AgentProfile (T-115): load + scope-check before resolving model/thinking
+		// so the profile can participate in their precedence chains below.
+		let profile: AgentProfile | undefined;
+		if (body.profileId) {
+			profile = getAgentProfile(body.profileId);
+			if (!profile) return c.json({ error: `unknown agent profile: ${body.profileId}` }, 404);
+			// Workspace-scoped profiles cannot be launched from a different cwd.
+			if (profile.cwd !== undefined && profile.cwd !== cwd) {
+				return c.json({ error: "this agent profile is scoped to a different workspace" }, 400);
+			}
+		}
+
+		// Resolve the model to apply: explicit request > profile (T-115) >
+		// per-workspace default (T-42) > undefined (SDK/OMP_MODEL picks its own
+		// default). Only when creating fresh — resume never takes a model.
 		let resolvedModel: ModelRef | undefined;
 		let resolvedThinking: string | undefined;
 		if (!body.resumeFromPath) {
 			const workspacePref = getWorkspacePreference(cwd);
-			resolvedModel = body.model ?? workspacePref?.model;
-			// Thinking: explicit request > workspace default > undefined.
-			resolvedThinking = (body.thinking ?? workspacePref?.thinking) ?? undefined;
+			resolvedModel = body.model ?? profile?.model ?? workspacePref?.model;
+			// Thinking: explicit request > profile > workspace default > undefined.
+			// An explicit `thinking: null` is a real "clear" signal distinct from
+			// omitting the field entirely — it must win over both the profile and
+			// the workspace default rather than falling through to them.
+			resolvedThinking = Object.hasOwn(body, "thinking")
+				? (body.thinking ?? undefined)
+				: (profile?.thinking ?? workspacePref?.thinking);
 			if (resolvedModel) {
 				const invalid = await validateModelRef(bridge, resolvedModel);
 				if (invalid) return c.json({ error: invalid }, 400);
@@ -434,11 +454,19 @@ export function buildRouter(
 						...(resolvedModel ? { model: resolvedModel } : {}),
 						...(body.planMode ? { planMode: true } : {}),
 						...(resolvedThinking ? { thinking: resolvedThinking } : {}),
+						// AgentProfile phase 1 (T-115): tools/spawns/prelude come from the
+						// profile only — CreateSessionRequest carries no per-request override
+						// for these (see the approved contract).
+						...(profile?.tools?.allow ? { toolNames: profile.tools.allow } : {}),
+						...(profile?.subagents?.spawns !== undefined ? { spawns: profile.subagents.spawns } : {}),
+						...(profile?.prelude ? { profilePrelude: profile.prelude } : {}),
+						...(profile ? { appliedProfile: { id: profile.id, name: profile.name } } : {}),
 					});
 			const resp: CreateSessionResponse = {
 				sessionId: handle.sessionId,
 				sessionFile: handle.sessionFile,
 				cwd: handle.cwd,
+				...(profile ? { profile: { id: profile.id, name: profile.name } } : {}),
 			};
 			return c.json(resp);
 		} catch (err) {
@@ -685,6 +713,7 @@ export function buildRouter(
 	app.route("/", buildUsageRouter(bridge, config));
 	app.route("/", buildAutoWorkRouter(bridge, config));
 	app.route("/", buildGovernanceRouter(bridge));
+	app.route("/", buildAgentProfilesRouter(bridge));
 
 	return app;
 }

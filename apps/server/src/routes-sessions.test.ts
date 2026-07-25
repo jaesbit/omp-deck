@@ -21,7 +21,8 @@ import { KbService } from "./kb-service.ts";
 import { buildRouter } from "./routes.ts";
 import type { AgentBridge, CreateSessionOpts, SessionHandle } from "./bridge/types.ts";
 import { broadcastBus, type BroadcastFrame } from "./broadcast-bus.ts";
-import type { ModelInfo, SessionSnapshot, SessionSummary } from "@omp-deck/protocol"
+import { createAgentProfile } from "./db/agent-profiles.ts";
+import type { CreateSessionResponse, ModelInfo, SessionSnapshot, SessionSummary } from "@omp-deck/protocol"
 
 let dbDir: string | null = null;
 let createCalls: CreateSessionOpts[] = [];
@@ -265,6 +266,149 @@ describe("POST /sessions — T-39 validation", () => {
 		});
 		expect(res.status).toBe(200);
 		expect(createCalls[0]?.model).toEqual({ provider: "anthropic", id: "claude-explicit" });
+	});
+});
+
+describe("POST /sessions — profileId (T-115)", () => {
+	test("404 for an unknown profileId", async () => {
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), process.cwd());
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd: process.cwd(), profileId: "ap_nope" }),
+		});
+		expect(res.status).toBe(404);
+	});
+
+	test("rejects profileId combined with resumeFromPath", async () => {
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), process.cwd());
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ resumeFromPath: "/tmp/x.jsonl", profileId: "ap_whatever" }),
+		});
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: string };
+		expect(body.error).toMatch(/cannot be combined with resumeFromPath/);
+	});
+
+	test("rejects a workspace-scoped profile launched from a different cwd", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({ name: "Scoped", cwd: "/tmp/some-other-project" });
+
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd, profileId: profile.id }),
+		});
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: string };
+		expect(body.error).toMatch(/different workspace/);
+	});
+
+	test("a global profile (no cwd) launches from any workspace", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({ name: "Global", model: { provider: "anthropic", id: "claude-good" } });
+
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd, profileId: profile.id }),
+		});
+		expect(res.status).toBe(200);
+		expect(createCalls[0]?.model).toEqual({ provider: "anthropic", id: "claude-good" });
+	});
+
+	test("forwards the profile's model, thinking, tools, spawns, and prelude to bridge.createSession", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({
+			name: "Full Profile",
+			model: { provider: "anthropic", id: "claude-good" },
+			thinking: "high",
+			prelude: "Always double-check.",
+			tools: { allow: ["read", "grep"] },
+			subagents: { spawns: "" },
+		});
+
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd, profileId: profile.id }),
+		});
+		expect(res.status).toBe(200);
+		expect(createCalls[0]?.model).toEqual({ provider: "anthropic", id: "claude-good" });
+		expect(createCalls[0]?.thinking).toBe("high");
+		expect(createCalls[0]?.profilePrelude).toBe("Always double-check.");
+		expect(createCalls[0]?.toolNames).toEqual(["read", "grep"]);
+		expect(createCalls[0]?.spawns).toBe("");
+		expect(createCalls[0]?.appliedProfile).toEqual({ id: profile.id, name: "Full Profile" });
+
+		const body = (await res.json()) as CreateSessionResponse;
+		expect(body.profile).toEqual({ id: profile.id, name: "Full Profile" });
+	});
+
+	test("an explicit request model wins over the profile's model", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(
+			fakeBridge([AVAILABLE_MODEL, { provider: "anthropic", id: "claude-explicit", label: "Explicit", isAvailable: true }]),
+			cwd,
+		);
+		const profile = createAgentProfile({ name: "Has Model", model: { provider: "anthropic", id: "claude-good" } });
+
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd, profileId: profile.id, model: { provider: "anthropic", id: "claude-explicit" } }),
+		});
+		expect(res.status).toBe(200);
+		expect(createCalls[0]?.model).toEqual({ provider: "anthropic", id: "claude-explicit" });
+	});
+
+	test("the profile's model wins over the workspace default", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(
+			fakeBridge([AVAILABLE_MODEL, { provider: "anthropic", id: "claude-workspace-default", label: "WS", isAvailable: true }]),
+			cwd,
+		);
+		await app.request(`/workspace-preferences?cwd=${encodeURIComponent(cwd)}`, {
+			method: "PUT",
+			body: JSON.stringify({ model: { provider: "anthropic", id: "claude-workspace-default" } }),
+		});
+		const profile = createAgentProfile({ name: "Profile Model", model: { provider: "anthropic", id: "claude-good" } });
+
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd, profileId: profile.id }),
+		});
+		expect(res.status).toBe(200);
+		expect(createCalls[0]?.model).toEqual({ provider: "anthropic", id: "claude-good" });
+	});
+
+	test("an explicit thinking: null wins over the profile's thinking (explicit clear, not a fall-through)", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const profile = createAgentProfile({
+			name: "Has Thinking",
+			model: { provider: "anthropic", id: "claude-good" },
+			thinking: "high",
+		});
+
+		const res = await app.request("/sessions", {
+			method: "POST",
+			body: JSON.stringify({ cwd, profileId: profile.id, thinking: null }),
+		});
+		expect(res.status).toBe(200);
+		expect(createCalls[0]?.thinking).toBeUndefined();
+	});
+
+	test("a session created without profileId omits toolNames/spawns/profilePrelude/appliedProfile", async () => {
+		const cwd = process.cwd();
+		const app = buildTestApp(fakeBridge([AVAILABLE_MODEL]), cwd);
+		const res = await app.request("/sessions", { method: "POST", body: JSON.stringify({ cwd }) });
+		expect(res.status).toBe(200);
+		expect(createCalls[0]?.toolNames).toBeUndefined();
+		expect(createCalls[0]?.spawns).toBeUndefined();
+		expect(createCalls[0]?.profilePrelude).toBeUndefined();
+		expect(createCalls[0]?.appliedProfile).toBeUndefined();
+		const body = (await res.json()) as CreateSessionResponse;
+		expect(body.profile).toBeUndefined();
 	});
 });
 
