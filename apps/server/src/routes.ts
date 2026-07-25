@@ -33,7 +33,7 @@ import type { AgentBridge, SessionHandle } from "./bridge/types.ts";
 import { getWorkspacePreference, listWorkspacePreferences, setWorkspacePreference } from "./db/workspace-preferences.ts";
 import { getAgentProfile } from "./db/agent-profiles.ts";
 import { getTask } from "./db/tasks.ts";
-import { getTaskRewriteModel, getExtraWorkspaces, setExtraWorkspaces, getHiddenWorkspaces, setHiddenWorkspaces } from "./db/server-settings.ts";
+import { getTaskRewriteModel, getTaskRewriteTimeoutSecondsOverride, getExtraWorkspaces, setExtraWorkspaces, getHiddenWorkspaces, setHiddenWorkspaces } from "./db/server-settings.ts";
 import { resolveIntegrationPrompt } from "./integration-prompts.ts";
 import { waitForAutoWorkSessionTerminal } from "./auto-work/engine.ts";
 import { getModelCatalogOverlay } from "./model-catalog-overlay.ts";
@@ -665,7 +665,7 @@ export function buildRouter(
 				internal: true,
 				...(model ? { model } : {}),
 			});
-			const terminal = waitForAutoWorkSessionTerminal(session, 60_000);
+			const terminal = waitForAutoWorkSessionTerminal(session, (getTaskRewriteTimeoutSecondsOverride() ?? config.taskRewriteTimeoutSeconds) * 1_000);
 			await session.prompt(prompt);
 			const outcome = await terminal;
 			if (outcome !== "completed") {

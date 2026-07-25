@@ -9,7 +9,7 @@
  * hand-rolled surfaces (see `plan-mode-bridge.test.ts`) rather than spinning
  * up the full server.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -79,6 +79,7 @@ function fakeConfig(defaultCwd: string): Config {
 		devMode: true,
 		title: "omp-deck",
 		idleTimeoutMs: 0,
+		taskRewriteTimeoutSeconds: 60,
 		dbPath: ":memory:",
 		uploadsRoot: path.join(os.tmpdir(), "omp-deck-uploads-test"),
 	};
@@ -911,6 +912,55 @@ describe("POST /tasks/:id/rewrite", () => {
 				},
 			])
 		} finally {
+			fs.rmSync(kbRoot, { recursive: true, force: true })
+		}
+	})
+
+	test("returns timed_out when the session does not finish within taskRewriteTimeoutSeconds (T-137 wiring)", async () => {
+		const kbRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omp-deck-rewrite-timeout-kb-"))
+		jest.useFakeTimers()
+		try {
+			const cwd = "/workspaces/rewrite-timeout"
+			const task = createTask({ title: "Slow task", cwd })
+
+			let resolveSubscribed!: () => void
+			const subscribed = new Promise<void>((r) => { resolveSubscribed = r })
+
+			const slowSession = {
+				sessionId: "slow-rewrite",
+				sessionFile: undefined,
+				cwd,
+				// subscribe() is called synchronously after the timer is set in
+				// waitForAutoWorkSessionTerminalResult — resolving subscribed signals
+				// it is safe to advance the clock.
+				subscribe(_listener: (event: unknown) => void) {
+					resolveSubscribed()
+					return () => {}
+				},
+				// Resolves immediately — route proceeds to `await terminal`,
+				// which is already blocked on the fake 1ms timer.
+				async prompt() {},
+			} as unknown as SessionHandle
+
+			const bridge: AgentBridge = {
+				...fakeBridge([]),
+				async createSession() { return slowSession },
+				async deleteSession() { return { deleted: true } },
+			}
+
+			// 0.001 s * 1000 = 1 ms fake timeout
+			const config = { ...fakeConfig(cwd), taskRewriteTimeoutSeconds: 0.001 }
+			const app = buildRouter(bridge, config, noopService, noopService, noopService, noopService, new KbService({ root: kbRoot }))
+
+			const resPromise = app.request(`/tasks/${task.id}/rewrite`, { method: "POST" })
+			await subscribed  // timer is registered; subscription just happened
+			jest.advanceTimersByTime(10)  // fire the 1ms timer
+
+			const res = await resPromise
+			expect(res.status).toBe(500)
+			expect((await res.json() as { error: string }).error).toBe("rewrite session timed_out")
+		} finally {
+			jest.useRealTimers()
 			fs.rmSync(kbRoot, { recursive: true, force: true })
 		}
 	})

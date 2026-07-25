@@ -6,7 +6,7 @@
  * Add typed wrappers around `getServerSetting` / `setServerSetting` as new
  * global settings show up rather than growing ad-hoc tables per setting.
  * Current consumers: `deckBaseUrl` (T-61), `taskRewriteModel` (T-76), `internalTaskModel` (T-78),
- * `planModel` (T-30), `extraWorkspaces`, `hiddenWorkspaces` (T-134).
+ * `planModel` (T-30), `extraWorkspaces`, `hiddenWorkspaces` (T-134), `taskRewriteTimeout` (T-137).
  */
 
 import type { Config } from "../config.ts";
@@ -93,6 +93,44 @@ export function setTaskRewriteModel(model: ModelRefRaw | null): ModelRefRaw | nu
 		setServerSetting(TASK_REWRITE_MODEL_KEY, JSON.stringify(model));
 	}
 	return getTaskRewriteModel();
+}
+
+// ─── Task-rewrite timeout (T-137) ────────────────────────────────────────────
+
+const TASK_REWRITE_TIMEOUT_SECONDS_KEY = "taskRewriteTimeoutSeconds";
+
+/**
+ * Returns the user-set DB override for the task-rewrite timeout (in seconds),
+ * or `null` when none has been persisted.  Corrupt or out-of-range DB rows
+ * (non-integer strings, partial parses like "60abc", values < 1) are treated
+ * as absent so a bad row never produces a nonsensical timeout.
+ * The caller should fall back to `config.taskRewriteTimeoutSeconds` (env default).
+ */
+export function getTaskRewriteTimeoutSecondsOverride(): number | null {
+	const stored = getServerSetting(TASK_REWRITE_TIMEOUT_SECONDS_KEY);
+	if (!stored) return null;
+	const trimmed = stored.trim();
+	const n = Number.parseInt(trimmed, 10);
+	// Exact-integer check: rejects partial inputs like "60abc" where parseInt returns 60.
+	if (!Number.isFinite(n) || String(n) !== trimmed || n < 1) return null;
+	return n;
+}
+
+/**
+ * Persists a task-rewrite timeout override.  Pass `null` to clear (reverts to
+ * `OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS` / built-in 60 s default).
+ * Throws when `seconds` is not a positive integer — the helper enforces its
+ * own invariant so callers cannot accidentally persist an invalid value.
+ */
+export function setTaskRewriteTimeoutSecondsOverride(seconds: number | null): void {
+	if (seconds === null) {
+		deleteServerSetting(TASK_REWRITE_TIMEOUT_SECONDS_KEY);
+		return;
+	}
+	if (!Number.isInteger(seconds) || seconds < 1) {
+		throw new RangeError(`taskRewriteTimeout: expected a positive integer, got ${seconds}`);
+	}
+	setServerSetting(TASK_REWRITE_TIMEOUT_SECONDS_KEY, String(seconds));
 }
 
 const INTERNAL_TASK_MODEL_KEY = "internalTaskModel";

@@ -14,6 +14,8 @@ export interface Config {
 	title: string;
 	/** Ms a session may sit without WS subscribers before the reaper disposes it. 0 disables. */
 	idleTimeoutMs: number;
+	/** Default timeout (seconds) for task-rewrite sessions (OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS). DB override takes precedence when set. */
+	taskRewriteTimeoutSeconds: number;
 	/** Absolute path to the sqlite database file. */
 	dbPath: string;
 	/** Absolute path to the uploads root (images pasted into task bodies). */
@@ -72,6 +74,7 @@ export function loadConfig(): Config {
 		devMode: process.env.NODE_ENV !== "production",
 		// 5 minutes default. Set to 0 to disable reaping (kernels live until SIGINT).
 		idleTimeoutMs: parseInt10(process.env.OMP_DECK_IDLE_TIMEOUT_MS, 5 * 60_000),
+		taskRewriteTimeoutSeconds: Math.max(1, parseInt10(process.env.OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS, 60)),
 		dbPath: path.resolve(
 			process.env.OMP_DECK_DB_PATH?.trim() ||
 				process.env.OMP_DECK_DB?.trim() ||

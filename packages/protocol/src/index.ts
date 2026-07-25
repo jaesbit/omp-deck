@@ -2790,6 +2790,21 @@ export interface SetTaskRewriteModelRequest {
 	model: ModelRef | null;
 }
 
+/** `GET /api/settings/task-rewrite-timeout` response. `isCustom: false` means the effective
+ *  value is the server default (from `OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS` or the built-in 60s). */
+export interface TaskRewriteTimeoutResponse {
+	/** Effective timeout in seconds (DB override if set, otherwise env/config default). */
+	timeoutSeconds: number;
+	/** True when the user has explicitly persisted a value overriding the env/config default. */
+	isCustom: boolean;
+}
+
+/** `PUT /api/settings/task-rewrite-timeout` body. Pass `timeoutSeconds: null` to clear the
+ *  override and revert to the env/config default. */
+export interface SetTaskRewriteTimeoutRequest {
+	timeoutSeconds: number | null;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Internal task model (T-78) — generic model setting for internal one-shot
 // agent jobs the user never sees directly (first consumer: session-title

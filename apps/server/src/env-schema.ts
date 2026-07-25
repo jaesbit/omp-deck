@@ -75,6 +75,15 @@ export const ENV_SCHEMA: EnvSchemaEntry[] = [
 		description: "Milliseconds before unsubscribed idle sessions are reaped. 0 disables reaping.",
 	},
 	{
+		key: "OMP_DECK_TASK_REWRITE_TIMEOUT_SECONDS",
+		defaultValue: "60",
+		valueType: "int",
+		sensitive: false,
+		restartRequired: false,
+		hotApply: true,
+		description: "Timeout in seconds (>= 1) for AI task-rewrite sessions (the Rewrite button on task cards). Values < 1 are clamped to 1. The DB setting takes precedence when set via the Web UI; this env var sets the server default.",
+	},
+	{
 		key: "OMP_DECK_WEB_DIST",
 		valueType: "path",
 		sensitive: false,
