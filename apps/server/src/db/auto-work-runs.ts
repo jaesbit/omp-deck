@@ -10,7 +10,7 @@
  * `getAutoWorkCostEstimate`) that `routes-auto-work.ts` serves.
  */
 
-import type { AutoWorkRun, AutoWorkRunStatus, TaskPriority } from "@omp-deck/protocol";
+import type { AutoWorkRun, AutoWorkRunStatus, TaskDifficulty } from "@omp-deck/protocol";
 
 import { getDb, id, nowIso } from "./index.ts";
 
@@ -20,7 +20,7 @@ const COST_ESTIMATE_SAMPLE_SIZE = 10;
 interface RunRow {
 	id: string;
 	task_id: string;
-	task_priority: string;
+	task_difficulty: string;
 	session_id: string;
 	worktree_path: string;
 	started_at: string;
@@ -36,7 +36,7 @@ function rowToRun(r: RunRow): AutoWorkRun {
 	return {
 		id: r.id,
 		taskId: r.task_id,
-		taskPriority: r.task_priority as TaskPriority,
+		taskDifficulty: r.task_difficulty as TaskDifficulty,
 		sessionId: r.session_id,
 		worktreePath: r.worktree_path,
 		startedAt: r.started_at,
@@ -52,17 +52,17 @@ function rowToRun(r: RunRow): AutoWorkRun {
 /** Record an open (status='running') run row. Returns the new row's id. */
 export function startAutoWorkRun(input: {
 	taskId: string;
-	taskPriority: TaskPriority;
+	taskDifficulty: TaskDifficulty;
 	sessionId: string;
 	worktreePath: string;
 }): string {
-	const runId = `awrun_${id().toLowerCase().slice(0, 18)}`;
+	const runId = id();
 	getDb()
 		.prepare<unknown, [string, string, string, string, string, string]>(
-			`INSERT INTO auto_work_runs (id, task_id, task_priority, session_id, worktree_path, started_at, status)
+			`INSERT INTO auto_work_runs (id, task_id, task_difficulty, session_id, worktree_path, started_at, status)
 			 VALUES (?, ?, ?, ?, ?, ?, 'running')`,
 		)
-		.run(runId, input.taskId, input.taskPriority, input.sessionId, input.worktreePath, nowIso());
+		.run(runId, input.taskId, input.taskDifficulty, input.sessionId, input.worktreePath, nowIso());
 	return runId;
 }
 
@@ -99,7 +99,7 @@ export function completeAutoWorkRun(
 export function getAutoWorkRun(runId: string): AutoWorkRun | undefined {
 	const row = getDb()
 		.query<RunRow, [string]>(
-			`SELECT id, task_id, task_priority, session_id, worktree_path, started_at, completed_at,
+			`SELECT id, task_id, task_difficulty, session_id, worktree_path, started_at, completed_at,
 			        status, input_tokens, output_tokens, pct_consumed, failure_reason
 			 FROM auto_work_runs WHERE id = ?`,
 		)
@@ -117,7 +117,7 @@ export function deleteAutoWorkRun(runId: string): boolean {
 export function listAutoWorkRuns(filter: {
 	limit?: number;
 	taskId?: string;
-	priority?: TaskPriority;
+	difficulty?: TaskDifficulty;
 	status?: AutoWorkRunStatus;
 }): AutoWorkRun[] {
 	const clauses: string[] = [];
@@ -127,9 +127,9 @@ export function listAutoWorkRuns(filter: {
 		clauses.push("task_id = ?");
 		params.push(filter.taskId);
 	}
-	if (filter.priority) {
-		clauses.push("task_priority = ?");
-		params.push(filter.priority);
+	if (filter.difficulty) {
+		clauses.push("task_difficulty = ?");
+		params.push(filter.difficulty);
 	}
 	if (filter.status) {
 		clauses.push("status = ?");
@@ -142,7 +142,7 @@ export function listAutoWorkRuns(filter: {
 
 	const rows = getDb()
 		.query<RunRow, (string | number)[]>(
-			`SELECT id, task_id, task_priority, session_id, worktree_path, started_at, completed_at,
+			`SELECT id, task_id, task_difficulty, session_id, worktree_path, started_at, completed_at,
 			        status, input_tokens, output_tokens, pct_consumed, failure_reason
 			 FROM auto_work_runs
 			 ${where}
@@ -177,21 +177,21 @@ export function countConsecutiveAutoWorkFailures(taskId: string): number {
 
 /**
  * Rolling average of `pctConsumed` over the last `COST_ESTIMATE_SAMPLE_SIZE`
- * completed runs at `priority`. Returns `{ avgPctConsumed: null, sampleSize: 0 }`
- * when no completed history exists yet for that priority.
+ * completed runs at `difficulty`. Returns `{ avgPctConsumed: null, sampleSize: 0 }`
+ * when no completed history exists yet for that difficulty.
  */
-export function getAutoWorkCostEstimate(priority: TaskPriority): {
+export function getAutoWorkCostEstimate(difficulty: TaskDifficulty): {
 	avgPctConsumed: number | null;
 	sampleSize: number;
 } {
 	const rows = getDb()
 		.query<{ pct_consumed: number | null }, [string, number]>(
 			`SELECT pct_consumed FROM auto_work_runs
-			 WHERE task_priority = ? AND status IN ('completed', 'completed_pr_failed') AND pct_consumed IS NOT NULL
+			 WHERE task_difficulty = ? AND status IN ('completed', 'completed_pr_failed') AND pct_consumed IS NOT NULL
 			 ORDER BY started_at DESC, rowid DESC
 			 LIMIT ?`,
 		)
-		.all(priority, COST_ESTIMATE_SAMPLE_SIZE) as { pct_consumed: number | null }[];
+		.all(difficulty, COST_ESTIMATE_SAMPLE_SIZE) as { pct_consumed: number | null }[];
 
 	if (rows.length === 0) return { avgPctConsumed: null, sampleSize: 0 };
 

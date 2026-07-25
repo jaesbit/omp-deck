@@ -42,7 +42,7 @@ describe("auto-work runs", () => {
 		bootDb();
 		const runId = startAutoWorkRun({
 			taskId: "task-1",
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "session-1",
 			worktreePath: "/tmp/wt-1",
 		});
@@ -53,7 +53,7 @@ describe("auto-work runs", () => {
 		expect(run!.id).toBe(runId);
 		expect(run!.status).toBe("running");
 		expect(run!.completedAt).toBeNull();
-		expect(run!.taskPriority).toBe("P2");
+		expect(run!.taskDifficulty).toBe("medium");
 		expect(run!.sessionId).toBe("session-1");
 		expect(run!.worktreePath).toBe("/tmp/wt-1");
 		expect(run!.inputTokens).toBeNull();
@@ -66,7 +66,7 @@ describe("auto-work runs", () => {
 		bootDb();
 		const runId = startAutoWorkRun({
 			taskId: "task-2",
-			taskPriority: "P1",
+			taskDifficulty: "easy",
 			sessionId: "session-2",
 			worktreePath: "/tmp/wt-2",
 		});
@@ -90,7 +90,7 @@ describe("auto-work runs", () => {
 		bootDb();
 		const runId = startAutoWorkRun({
 			taskId: "task-3",
-			taskPriority: "P0",
+			taskDifficulty: "hard",
 			sessionId: "session-3",
 			worktreePath: "/tmp/wt-3",
 		});
@@ -101,24 +101,24 @@ describe("auto-work runs", () => {
 		expect(run!.failureReason).toBe("agent crashed");
 	});
 
-	test("listAutoWorkRuns filters by taskId, priority, and status, most recent first", () => {
+	test("listAutoWorkRuns filters by taskId, difficulty, and status, most recent first", () => {
 		bootDb();
-		const a = startAutoWorkRun({ taskId: "t-a", taskPriority: "P2", sessionId: "s-a", worktreePath: "/tmp/a" });
+		const a = startAutoWorkRun({ taskId: "t-a", taskDifficulty: "medium", sessionId: "s-a", worktreePath: "/tmp/a" });
 		completeAutoWorkRun(a, { status: "completed", pctConsumed: 1 });
-		const b = startAutoWorkRun({ taskId: "t-b", taskPriority: "P3", sessionId: "s-b", worktreePath: "/tmp/b" });
+		const b = startAutoWorkRun({ taskId: "t-b", taskDifficulty: "hard", sessionId: "s-b", worktreePath: "/tmp/b" });
 		completeAutoWorkRun(b, { status: "failed", failureReason: "oops" });
-		startAutoWorkRun({ taskId: "t-c", taskPriority: "P2", sessionId: "s-c", worktreePath: "/tmp/c" });
+		startAutoWorkRun({ taskId: "t-c", taskDifficulty: "medium", sessionId: "s-c", worktreePath: "/tmp/c" });
 
 		expect(listAutoWorkRuns({}).length).toBe(3);
 		expect(listAutoWorkRuns({ taskId: "t-a" }).map((r) => r.id)).toEqual([a]);
-		expect(listAutoWorkRuns({ priority: "P2" }).length).toBe(2);
+		expect(listAutoWorkRuns({ difficulty: "medium" }).length).toBe(2);
 		expect(listAutoWorkRuns({ status: "failed" }).map((r) => r.id)).toEqual([b]);
 	});
 
 	test("listAutoWorkRuns respects limit", () => {
 		bootDb();
 		for (let i = 0; i < 5; i++) {
-			startAutoWorkRun({ taskId: `t-${i}`, taskPriority: "P4", sessionId: `s-${i}`, worktreePath: `/tmp/${i}` });
+			startAutoWorkRun({ taskId: `t-${i}`, taskDifficulty: "easy", sessionId: `s-${i}`, worktreePath: `/tmp/${i}` });
 		}
 		expect(listAutoWorkRuns({ limit: 2 }).length).toBe(2);
 		expect(listAutoWorkRuns({}).length).toBe(5);
@@ -126,40 +126,40 @@ describe("auto-work runs", () => {
 
 	test("getAutoWorkCostEstimate returns null average with zero sample size when no history exists", () => {
 		bootDb();
-		expect(getAutoWorkCostEstimate("P2")).toEqual({ avgPctConsumed: null, sampleSize: 0 });
+		expect(getAutoWorkCostEstimate("medium")).toEqual({ avgPctConsumed: null, sampleSize: 0 });
 	});
 
-	test("getAutoWorkCostEstimate averages the last 10 completed runs at a priority", () => {
+	test("getAutoWorkCostEstimate averages the last 10 completed runs at a difficulty", () => {
 		bootDb();
-		// 12 completed P2 runs with pct 1..12; only the most recent 10 (3..12) should count.
+		// 12 completed medium runs with pct 1..12; only the most recent 10 (3..12) should count.
 		for (let i = 1; i <= 12; i++) {
 			const runId = startAutoWorkRun({
-				taskId: `p2-${i}`,
-				taskPriority: "P2",
+				taskId: `med-${i}`,
+				taskDifficulty: "medium",
 				sessionId: `s-${i}`,
 				worktreePath: `/tmp/${i}`,
 			});
 			completeAutoWorkRun(runId, { status: "completed", pctConsumed: i });
 		}
-		// A still-running run and a failed run at the same priority must not count.
-		startAutoWorkRun({ taskId: "p2-running", taskPriority: "P2", sessionId: "s-r", worktreePath: "/tmp/r" });
+		// A still-running run and a failed run at the same difficulty must not count.
+		startAutoWorkRun({ taskId: "med-running", taskDifficulty: "medium", sessionId: "s-r", worktreePath: "/tmp/r" });
 		const failedId = startAutoWorkRun({
-			taskId: "p2-failed",
-			taskPriority: "P2",
+			taskId: "med-failed",
+			taskDifficulty: "medium",
 			sessionId: "s-f",
 			worktreePath: "/tmp/f",
 		});
 		completeAutoWorkRun(failedId, { status: "failed", failureReason: "boom" });
-		// A completed run at a different priority must not count.
+		// A completed run at a different difficulty must not count.
 		const otherId = startAutoWorkRun({
-			taskId: "p3-1",
-			taskPriority: "P3",
+			taskId: "hard-1",
+			taskDifficulty: "hard",
 			sessionId: "s-o",
 			worktreePath: "/tmp/o",
 		});
 		completeAutoWorkRun(otherId, { status: "completed", pctConsumed: 999 });
 
-		const estimate = getAutoWorkCostEstimate("P2");
+		const estimate = getAutoWorkCostEstimate("medium");
 		expect(estimate.sampleSize).toBe(10);
 		// last 10 completed runs (started most recently) are pct 3..12 -> average 7.5
 		expect(estimate.avgPctConsumed).toBe(7.5);
@@ -167,25 +167,25 @@ describe("auto-work runs", () => {
 
 	test("getAutoWorkCostEstimate includes completed_pr_failed runs in the rolling average", () => {
 		bootDb();
-		// 3 completed P2 runs (pct 10, 20, 30) plus 1 completed_pr_failed P2 run (pct 40).
+		// 3 completed medium runs (pct 10, 20, 30) plus 1 completed_pr_failed medium run (pct 40).
 		for (const pct of [10, 20, 30]) {
 			const runId = startAutoWorkRun({
-				taskId: `p2-completed-${pct}`,
-				taskPriority: "P2",
+				taskId: `med-completed-${pct}`,
+				taskDifficulty: "medium",
 				sessionId: `s-${pct}`,
 				worktreePath: `/tmp/${pct}`,
 			});
 			completeAutoWorkRun(runId, { status: "completed", pctConsumed: pct });
 		}
 		const prFailedId = startAutoWorkRun({
-			taskId: "p2-pr-failed",
-			taskPriority: "P2",
+			taskId: "med-pr-failed",
+			taskDifficulty: "medium",
 			sessionId: "s-pr-failed",
 			worktreePath: "/tmp/pr-failed",
 		});
 		completeAutoWorkRun(prFailedId, { status: "completed_pr_failed", pctConsumed: 40 });
 
-		const estimate = getAutoWorkCostEstimate("P2");
+		const estimate = getAutoWorkCostEstimate("medium");
 		// If completed_pr_failed rows were excluded, sampleSize would be 3 and the
 		// average would be 20 instead of 25 -> this fails against `status = 'completed'` only.
 		expect(estimate.sampleSize).toBe(4);
@@ -196,7 +196,7 @@ describe("auto-work runs", () => {
 		bootDb();
 		const runId = startAutoWorkRun({
 			taskId: "task-del",
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "session-del",
 			worktreePath: "/tmp/wt-del",
 		});
@@ -214,13 +214,13 @@ describe("auto-work runs", () => {
 		bootDb();
 		const keepId = startAutoWorkRun({
 			taskId: "task-keep",
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "session-keep",
 			worktreePath: "/tmp/wt-keep",
 		});
 		const deleteId = startAutoWorkRun({
 			taskId: "task-gone",
-			taskPriority: "P3",
+			taskDifficulty: "hard",
 			sessionId: "session-gone",
 			worktreePath: "/tmp/wt-gone",
 		});
@@ -251,7 +251,7 @@ describe("countConsecutiveAutoWorkFailures (T-100)", () => {
 		seedSeq += 1;
 		const runId = startAutoWorkRun({
 			taskId,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: `seed-${seedSeq}`,
 			worktreePath: `/tmp/wt-seed-${seedSeq}`,
 		});
@@ -274,7 +274,7 @@ describe("countConsecutiveAutoWorkFailures (T-100)", () => {
 		seedRun("task-streak", "failed", 30);
 		seedRun("task-streak", "timed_out", 20);
 		// A still-running row is neither a failure nor a success — never counted.
-		startAutoWorkRun({ taskId: "task-streak", taskPriority: "P2", sessionId: "still-open", worktreePath: "/tmp/open" });
+		startAutoWorkRun({ taskId: "task-streak", taskDifficulty: "medium", sessionId: "still-open", worktreePath: "/tmp/open" });
 		expect(countConsecutiveAutoWorkFailures("task-streak")).toBe(2);
 	});
 

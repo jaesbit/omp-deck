@@ -78,7 +78,7 @@ import type {
 	SetTaskRewriteTimeoutRequest,
 	SpendSummaryResponse,
 	SubscriptionUsageResponse,
-	TaskPriority,
+	TaskDifficulty,
 	TaskRewriteModelResponse,
 	TaskRewriteTimeoutResponse,
 	WorkspacePreference,
@@ -305,13 +305,13 @@ export const api = {
 	listAutoWorkRuns(filter: {
 		limit?: number;
 		taskId?: string;
-		priority?: TaskPriority;
+		difficulty?: TaskDifficulty;
 		status?: AutoWorkRunStatus;
 	} = {}): Promise<ListAutoWorkRunsResponse> {
 		const params = new URLSearchParams();
 		if (filter.limit !== undefined) params.set("limit", String(filter.limit));
 		if (filter.taskId) params.set("taskId", filter.taskId);
-		if (filter.priority) params.set("priority", filter.priority);
+		if (filter.difficulty) params.set("difficulty", filter.difficulty);
 		if (filter.status) params.set("status", filter.status);
 		const qs = params.toString();
 		return request<ListAutoWorkRunsResponse>(`/auto-work/runs${qs ? `?${qs}` : ""}`);

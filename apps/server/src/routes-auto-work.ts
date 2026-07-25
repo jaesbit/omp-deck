@@ -1,18 +1,18 @@
 /**
  * Auto Work REST surface. Mounted at `/api/auto-work/*`.
  *
- * Per-workspace:
- *   GET  /auto-work/config?cwd=          per-workspace config (defaults when unconfigured)
- *   PUT  /auto-work/config?cwd=          replace full workspace config
- *   GET  /auto-work/runs?…               run history, filterable
- *   GET  /auto-work/cost-estimate?priority=
- *   POST /auto-work/runs/:id/create-pr   retry PR creation for a completed run without one
- *
- * Global:
- *   GET  /auto-work/global-config        schedule interval, task-selection model
- *   PUT  /auto-work/global-config        replace global config; reconfigures the scheduler
- *   POST /auto-work/trigger              run the global cycle immediately
- *   GET  /auto-work/schedule-status      last trigger, last outcome, eligibleWorkspaceCount
+ * Routes:
+ *  - `GET/PUT /auto-work/config?cwd=` — per-workspace config (T-60/63/64,
+ *    migrated off priority onto difficulty in T-138).
+ *  - `GET /auto-work/runs?limit=&taskId=&difficulty=&status=` — run history (T-62).
+ *  - `POST /auto-work/runs/:id/stop` — abort a running run (T-95).
+ *  - `DELETE /auto-work/runs/:id` — delete a run's history row (T-95).
+ *  - `POST /auto-work/runs/:id/create-pr` — retry PR creation for a
+ *    `completed_pr_failed` run (T-85).
+ *  - `GET /auto-work/cost-estimate?difficulty=` — cost-estimate lookup (T-63).
+ *  - `GET/PUT /auto-work/global-config` — global scheduler config (T-66).
+ *  - `POST /auto-work/trigger` — fire one global cycle immediately (T-66).
+ *  - `GET /auto-work/schedule-status` — last trigger time/outcome (T-66).
  */
 
 import * as path from "node:path";
@@ -28,7 +28,7 @@ import type {
 	ModelRef,
 	SetAutoWorkConfigRequest,
 	SetAutoWorkGlobalConfigRequest,
-	TaskPriority,
+	TaskDifficulty,
 } from "@omp-deck/protocol";
 
 import type { AgentBridge } from "./bridge/types.ts";
@@ -57,7 +57,6 @@ import { getModelCatalogOverlay } from "./model-catalog-overlay.ts";
 
 const log = logger("routes:auto-work");
 
-const TASK_PRIORITIES: TaskPriority[] = ["P0", "P1", "P2", "P3", "P4", "P5"];
 const TASK_DIFFICULTIES: Record<string, true> = { easy: true, medium: true, hard: true };
 const RUN_STATUSES: AutoWorkRunStatus[] = ["running", "completed", "completed_pr_failed", "failed", "timed_out"];
 
@@ -90,13 +89,6 @@ export function buildAutoWorkRouter(bridge: AgentBridge, config: Config, cycleOp
 		const shapeError = validateWorkspaceShape(body);
 		if (shapeError) return c.json({ error: shapeError }, 400);
 
-		for (const priority of TASK_PRIORITIES) {
-			const ref = body.modelByPriority[priority];
-			if (ref === null) continue;
-			const invalid = await validateModelRef(bridge, ref);
-			if (invalid) return c.json({ error: `${priority}: ${invalid}` }, 400);
-		}
-
 		for (const difficulty of Object.keys(TASK_DIFFICULTIES)) {
 			const ref = body.modelByDifficulty[difficulty as keyof typeof body.modelByDifficulty];
 			if (ref === null) continue;
@@ -106,15 +98,14 @@ export function buildAutoWorkRouter(bridge: AgentBridge, config: Config, cycleOp
 		try {
 			const saved = setAutoWorkConfig(cwd, {
 				enabled: body.enabled,
-				modelByPriority: body.modelByPriority,
 				modelByDifficulty: body.modelByDifficulty,
 				timeWindows: body.timeWindows,
 				sessionPctLimit: body.sessionPctLimit,
 				weeklyPctLimit: body.weeklyPctLimit,
 				weeklyPctThreshold: body.weeklyPctThreshold,
-				defaultEstimatePctByPriority: body.defaultEstimatePctByPriority,
+				defaultEstimatePctByDifficulty: body.defaultEstimatePctByDifficulty,
 				estimationBuffer: body.estimationBuffer,
-				timeoutMinutesByPriority: body.timeoutMinutesByPriority,
+				timeoutMinutesByDifficulty: body.timeoutMinutesByDifficulty,
 			});
 			return c.json(saved);
 		} catch (err) {
@@ -137,13 +128,13 @@ export function buildAutoWorkRouter(bridge: AgentBridge, config: Config, cycleOp
 
 		const taskId = c.req.query("taskId")?.trim() || undefined;
 
-		const priorityParam = c.req.query("priority")?.trim();
-		let priority: TaskPriority | undefined;
-		if (priorityParam !== undefined) {
-			if (!TASK_PRIORITIES.includes(priorityParam as TaskPriority)) {
-				return c.json({ error: `priority must be one of ${TASK_PRIORITIES.join(", ")}` }, 400);
+		const difficultyParam = c.req.query("difficulty")?.trim();
+		let difficulty: TaskDifficulty | undefined;
+		if (difficultyParam !== undefined) {
+			if (!(difficultyParam in TASK_DIFFICULTIES)) {
+				return c.json({ error: `difficulty must be one of ${Object.keys(TASK_DIFFICULTIES).join(", ")}` }, 400);
 			}
-			priority = priorityParam as TaskPriority;
+			difficulty = difficultyParam as TaskDifficulty;
 		}
 
 		const statusParam = c.req.query("status")?.trim();
@@ -156,7 +147,7 @@ export function buildAutoWorkRouter(bridge: AgentBridge, config: Config, cycleOp
 		}
 
 		await reconcileInactiveAutoWorkRuns(bridge);
-		const response: ListAutoWorkRunsResponse = { runs: listAutoWorkRuns({ limit, taskId, priority, status }) };
+		const response: ListAutoWorkRunsResponse = { runs: listAutoWorkRuns({ limit, taskId, difficulty, status }) };
 		return c.json(response);
 	});
 
@@ -260,11 +251,11 @@ export function buildAutoWorkRouter(bridge: AgentBridge, config: Config, cycleOp
 	// ─── Cost estimate ────────────────────────────────────────────────────────
 
 	app.get("/auto-work/cost-estimate", (c) => {
-		const priorityParam = c.req.query("priority")?.trim();
-		if (!priorityParam || !TASK_PRIORITIES.includes(priorityParam as TaskPriority)) {
-			return c.json({ error: `priority query param must be one of ${TASK_PRIORITIES.join(", ")}` }, 400);
+		const difficultyParam = c.req.query("difficulty")?.trim();
+		if (!difficultyParam || !(difficultyParam in TASK_DIFFICULTIES)) {
+			return c.json({ error: `difficulty query param must be one of ${Object.keys(TASK_DIFFICULTIES).join(", ")}` }, 400);
 		}
-		const response: AutoWorkCostEstimateResponse = getAutoWorkCostEstimate(priorityParam as TaskPriority);
+		const response: AutoWorkCostEstimateResponse = getAutoWorkCostEstimate(difficultyParam as TaskDifficulty);
 		return c.json(response);
 	});
 
@@ -353,18 +344,6 @@ export function buildAutoWorkRouter(bridge: AgentBridge, config: Config, cycleOp
 function validateWorkspaceShape(body: SetAutoWorkConfigRequest): string | undefined {
 	if (typeof body.enabled !== "boolean") return "enabled must be a boolean";
 
-	if (typeof body.modelByPriority !== "object" || body.modelByPriority === null) {
-		return "modelByPriority must be an object";
-	}
-	for (const priority of TASK_PRIORITIES) {
-		const ref = body.modelByPriority[priority];
-		if (ref === undefined) return `modelByPriority.${priority} is required (use null for no override)`;
-		if (ref === null) continue;
-		if (typeof ref !== "object" || typeof ref.provider !== "string" || typeof ref.id !== "string") {
-			return `modelByPriority.${priority} must be null or {provider, id}`;
-		}
-	}
-
 	if (!Array.isArray(body.timeWindows)) return "timeWindows must be an array";
 	const sortedWindows = [...body.timeWindows].sort((a, b) => a.start - b.start);
 	for (let i = 0; i < sortedWindows.length; i++) {
@@ -386,23 +365,23 @@ function validateWorkspaceShape(body: SetAutoWorkConfigRequest): string | undefi
 	if (typeof body.weeklyPctThreshold !== "number" || body.weeklyPctThreshold < 0 || body.weeklyPctThreshold > 100)
 		return "weeklyPctThreshold must be a number between 0 and 100";
 
-	if (typeof body.defaultEstimatePctByPriority !== "object" || body.defaultEstimatePctByPriority === null)
-		return "defaultEstimatePctByPriority must be an object";
-	for (const priority of TASK_PRIORITIES) {
-		const pct = body.defaultEstimatePctByPriority[priority];
+	if (typeof body.defaultEstimatePctByDifficulty !== "object" || body.defaultEstimatePctByDifficulty === null)
+		return "defaultEstimatePctByDifficulty must be an object";
+	for (const difficulty of Object.keys(TASK_DIFFICULTIES)) {
+		const pct = (body.defaultEstimatePctByDifficulty as Record<string, unknown>)[difficulty];
 		if (typeof pct !== "number" || pct < 0 || pct > 100)
-			return `defaultEstimatePctByPriority.${priority} must be a number between 0 and 100`;
+			return `defaultEstimatePctByDifficulty.${difficulty} must be a number between 0 and 100`;
 	}
 
 	if (typeof body.estimationBuffer !== "number" || body.estimationBuffer < 1 || body.estimationBuffer > 5)
 		return "estimationBuffer must be a number between 1 and 5";
 
-	if (typeof body.timeoutMinutesByPriority !== "object" || body.timeoutMinutesByPriority === null)
-		return "timeoutMinutesByPriority must be an object";
-	for (const priority of TASK_PRIORITIES) {
-		const minutes = body.timeoutMinutesByPriority[priority];
+	if (typeof body.timeoutMinutesByDifficulty !== "object" || body.timeoutMinutesByDifficulty === null)
+		return "timeoutMinutesByDifficulty must be an object";
+	for (const difficulty of Object.keys(TASK_DIFFICULTIES)) {
+		const minutes = (body.timeoutMinutesByDifficulty as Record<string, unknown>)[difficulty];
 		if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0)
-			return `timeoutMinutesByPriority.${priority} must be a positive number`;
+			return `timeoutMinutesByDifficulty.${difficulty} must be a positive number`;
 	}
 
 	if (typeof body.modelByDifficulty !== "object" || body.modelByDifficulty === null) {

@@ -15,7 +15,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import type { AutoWorkConfig, AutoWorkGlobalConfig, ModelInfo, SessionSummary, Task, TaskDifficulty, TaskPriority } from "@omp-deck/protocol";
+import type { AutoWorkConfig, AutoWorkGlobalConfig, ModelInfo, SessionSummary, Task, TaskDifficulty } from "@omp-deck/protocol";
 
 import type { AgentBridge, CreateSessionOpts, EventListener, SessionHandle } from "../bridge/types.ts";
 import { broadcastBus } from "../broadcast-bus.ts";
@@ -164,7 +164,7 @@ describe("checkAutoWorkPreflight", () => {
 				{
 					id: "awrun_1",
 					taskId: "t_1",
-					taskPriority: "P0",
+					taskDifficulty: "hard",
 					sessionId: "s1",
 					worktreePath: "/x",
 					startedAt: "2026-01-01T11:00:00.000Z",
@@ -191,7 +191,7 @@ describe("checkAutoWorkPreflight", () => {
 				{
 					id: "awrun_1",
 					taskId: "t_1",
-					taskPriority: "P0",
+					taskDifficulty: "hard",
 					sessionId: "s1",
 					worktreePath: "/x",
 					startedAt: "2026-01-01T11:00:00.000Z",
@@ -276,15 +276,12 @@ describe("costFitsAutoWorkBudget", () => {
 });
 
 describe("selectNextAutoWorkTask", () => {
-	const estimatesByPriority: Record<TaskPriority, number> = {
-		P0: 25,
-		P1: 15,
-		P2: 10,
-		P3: 5,
-		P4: 5,
-		P5: 5,
+	const estimatesByDifficulty: Record<TaskDifficulty, number> = {
+		hard: 25,
+		medium: 10,
+		easy: 5,
 	};
-	const estimateCostPct = (p: TaskPriority) => estimatesByPriority[p];
+	const estimateCostPct = (d: TaskDifficulty) => estimatesByDifficulty[d];
 
 	test("returns none_eligible when nothing has autoWork set", () => {
 		const tasks = [baseTask({ autoWork: false })];
@@ -331,7 +328,7 @@ describe("selectNextAutoWorkTask", () => {
 	test("sorts P0 before P1 regardless of orderInState", () => {
 		const p1 = baseTask({ id: "p1", priority: "P1", orderInState: 1 });
 		const p0 = baseTask({ id: "p0", priority: "P0", orderInState: 2 });
-		// P0's own estimate (25) fits within default 30/80 limits.
+		// Both default to difficulty "medium" (10), which fits within default 30/80 limits.
 		const result = selectNextAutoWorkTask({
 			tasks: [p1, p0],
 			config: baseConfig(),
@@ -359,11 +356,11 @@ describe("selectNextAutoWorkTask", () => {
 		if (result.kind === "selected") expect(result.task.id).toBe("earlier");
 	});
 
-	test("skips a P0 task that doesn't fit the budget and selects a P3 that does", () => {
-		// sessionPctLimit=20 rejects P0's 25% estimate outright but accepts P3's 5%.
+	test("skips a task that doesn't fit the budget and selects a cheaper one that does", () => {
+		// sessionPctLimit=20 rejects the hard task's 25% estimate outright but accepts the easy task's 5%.
 		const config = baseConfig({ sessionPctLimit: 20, weeklyPctLimit: 80 });
-		const p0 = baseTask({ id: "p0", priority: "P0" });
-		const p3 = baseTask({ id: "p3", priority: "P3" });
+		const p0 = baseTask({ id: "p0", priority: "P0", difficulty: "hard" });
+		const p3 = baseTask({ id: "p3", priority: "P3", difficulty: "easy" });
 		const result = selectNextAutoWorkTask({
 			tasks: [p0, p3],
 			config,
@@ -404,7 +401,7 @@ describe("selectNextAutoWorkTask", () => {
 	});
 	test("pinned: selects exactly the pinned task even when a higher-priority task exists", () => {
 		const p0 = baseTask({ priority: "P0" });
-		const pinned = baseTask({ priority: "P5" });
+		const pinned = baseTask({ priority: "P5", difficulty: "easy" });
 		const result = selectNextAutoWorkTask({
 			tasks: [p0, pinned],
 			config: baseConfig(),
@@ -433,7 +430,7 @@ describe("selectNextAutoWorkTask", () => {
 	});
 
 	test("pinned: returns pinned_unavailable when the pinned task no longer fits the budget", () => {
-		const pinned = baseTask({ priority: "P0" });
+		const pinned = baseTask({ priority: "P0", difficulty: "hard" });
 		const result = selectNextAutoWorkTask({
 			tasks: [pinned],
 			config: baseConfig(),
@@ -538,12 +535,12 @@ describe("resolveAutoWorkModel", () => {
 });
 
 describe("resolveAutoWorkTimeoutMinutes", () => {
-	test("reads the configured per-priority value", () => {
+	test("reads the configured per-difficulty value", () => {
 		const config = baseConfig({
-			timeoutMinutesByPriority: { P0: 200, P1: 90, P2: 60, P3: 45, P4: 45, P5: 45 },
+			timeoutMinutesByDifficulty: { easy: 200, medium: 90, hard: 45 },
 		});
-		expect(resolveAutoWorkTimeoutMinutes("P0", config)).toBe(200);
-		expect(resolveAutoWorkTimeoutMinutes("P3", config)).toBe(45);
+		expect(resolveAutoWorkTimeoutMinutes("easy", config)).toBe(200);
+		expect(resolveAutoWorkTimeoutMinutes("hard", config)).toBe(45);
 	});
 });
 
@@ -551,7 +548,7 @@ describe("classifyRunningAutoWorkRun", () => {
 	const baseRun = {
 		id: "awrun_1",
 		taskId: "t_1",
-		taskPriority: "P0" as const,
+		taskDifficulty: "hard" as const,
 		sessionId: "sess_1",
 		worktreePath: "/tmp/wt",
 		startedAt: "2026-01-01T00:00:00.000Z",
@@ -1458,7 +1455,7 @@ describe("reconcileInactiveAutoWorkRuns", () => {
 		expect(getTask(task.id)?.stateId).toBe("s_active");
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "sess_not_running",
 			worktreePath: path.join(repoCwd, ".worktrees", "aw-expired"),
 		});
@@ -1483,7 +1480,7 @@ describe("reconcileInactiveAutoWorkRuns", () => {
 		const worktreePath = path.join(repoCwd, ".worktrees", "aw-resumable");
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "sess_persisted",
 			worktreePath,
 		});
@@ -1513,7 +1510,7 @@ describe("reconcileInactiveAutoWorkRuns", () => {
 		moveTask(task.id, "s_active", 0);
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "sess_sync_error",
 			worktreePath: path.join(repoCwd, ".worktrees", "aw-sync-error"),
 		});
@@ -2070,7 +2067,7 @@ describe("runAutoWorkCycle", () => {
 		setAutoWorkConfig(repoCwd, {
 			...DEFAULT_AUTO_WORK_VALUES,
 			enabled: true,
-			timeoutMinutesByPriority: { P0: 120, P1: 90, P2: 60, P3: 45, P4: 45, P5: 0.0005 }, // 30ms
+			timeoutMinutesByDifficulty: { easy: 45, medium: 0.0005, hard: 120 }, // 30ms
 		});
 		const task = createTask({ title: "Slow task", cwd: repoCwd, priority: "P5", autoWork: true });
 
@@ -2303,7 +2300,7 @@ describe("runAutoWorkCycle", () => {
 		fs.mkdirSync(worktreePath, { recursive: true });
 		const priorRunId = startAutoWorkRun({
 			taskId: activeTask.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "already-running",
 			worktreePath,
 		});
@@ -2373,7 +2370,7 @@ describe("runAutoWorkCycle", () => {
 			weeklyPctLimit: 100,
 		});
 		createTask({ title: "Too expensive", cwd: repoCwd, priority: "P0", autoWork: true });
-		expect(getAutoWorkCostEstimate("P0").sampleSize).toBe(0);
+		expect(getAutoWorkCostEstimate("medium").sampleSize).toBe(0);
 
 		const handle = new FakeSessionHandle("sess_5", 10);
 		const result = await runAutoWorkCycle(repoCwd, fakeBridge(handle), {
@@ -2840,7 +2837,7 @@ describe("runGlobalAutoWorkCycle orphan recovery (T-106)", () => {
 		moveTask(orphanTask.id, "s_active", 0);
 		const worktreePath = path.join(repoCwd, ".worktrees", "aw-orphan-resume");
 		fs.mkdirSync(worktreePath, { recursive: true });
-		const orphanRunId = startAutoWorkRun({ taskId: orphanTask.id, taskPriority: "P5", sessionId: "sess_orphan_resume", worktreePath });
+		const orphanRunId = startAutoWorkRun({ taskId: orphanTask.id, taskDifficulty: "medium", sessionId: "sess_orphan_resume", worktreePath });
 
 		// A second, unrelated task sits ready in backlog — proves the tick that
 		// recovers the orphan does not also start a fresh task.
@@ -2877,7 +2874,7 @@ describe("runGlobalAutoWorkCycle orphan recovery (T-106)", () => {
 		const worktreePath = path.join(repoCwd, ".worktrees", "aw-orphan-stale");
 		runGit(["worktree", "add", "-b", "auto-work/orphan-stale-test", worktreePath], repoCwd);
 		expect(fs.existsSync(worktreePath)).toBe(true);
-		const orphanRunId = startAutoWorkRun({ taskId: orphanTask.id, taskPriority: "P5", sessionId: "sess_orphan_stale", worktreePath });
+		const orphanRunId = startAutoWorkRun({ taskId: orphanTask.id, taskDifficulty: "medium", sessionId: "sess_orphan_stale", worktreePath });
 
 		// Higher priority than the retired task once it's back in backlog —
 		// must win the re-selection, proving the cycle picks up fresh work
@@ -2944,7 +2941,7 @@ describe("runAutoWorkCycle session continuation (T-65)", () => {
 		fs.mkdirSync(worktreePath, { recursive: true });
 		const priorRunId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "sess_prev",
 			worktreePath,
 		});
@@ -2991,7 +2988,7 @@ describe("runAutoWorkCycle session continuation (T-65)", () => {
 		const worktreePath = path.join(repoCwd, ".worktrees", "aw-vanished");
 		startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "sess_alive",
 			worktreePath,
 		});
@@ -3025,7 +3022,7 @@ describe("runAutoWorkCycle session continuation (T-65)", () => {
 		fs.mkdirSync(worktreePath, { recursive: true });
 		const priorRunId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "sess_streaming",
 			worktreePath,
 		});
@@ -3060,7 +3057,7 @@ describe("runAutoWorkCycle session continuation (T-65)", () => {
 
 		startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "sess_gone",
 			worktreePath,
 		});
@@ -3089,7 +3086,7 @@ describe("runAutoWorkCycle session continuation (T-65)", () => {
 		runGit(["worktree", "add", "-b", "auto-work/stale-test-2", worktreePath], repoCwd);
 		startAutoWorkRun({
 			taskId: staleTask.id,
-			taskPriority: "P1",
+			taskDifficulty: "easy",
 			sessionId: "sess_gone_2",
 			worktreePath,
 		});
@@ -3159,7 +3156,7 @@ describe("runAutoWorkCycle notifications (T-67)", () => {
 		setAutoWorkConfig(repoCwd, {
 			...DEFAULT_AUTO_WORK_VALUES,
 			enabled: true,
-			timeoutMinutesByPriority: { P0: 120, P1: 90, P2: 60, P3: 45, P4: 45, P5: 0.0005 },
+			timeoutMinutesByDifficulty: { easy: 45, medium: 0.0005, hard: 120 },
 		});
 		const task = createTask({ title: "Slow task", cwd: repoCwd, priority: "P5", autoWork: true });
 		const { notify, calls } = recordingNotify();
@@ -3406,7 +3403,7 @@ describe("runAutoWorkCycle retry budget and session cleanup (T-100)", () => {
 		seedSeq += 1;
 		const runId = startAutoWorkRun({
 			taskId,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: `sess_seed_${seedSeq}`,
 			worktreePath: `/tmp/aw-seed-${seedSeq}`,
 		});
@@ -3513,7 +3510,7 @@ describe("runAutoWorkCycle retry budget and session cleanup (T-100)", () => {
 describe("runAutoWorkCycle retry resume and launch resilience (T-104/T-105)", () => {
 	/** Seeds a closed failed run whose session/worktree a retry may pick back up. */
 	function seedFailedRun(taskId: string, sessionId: string, worktreePath: string, failureReason = "agent turn ended (stopReason: error)"): string {
-		const runId = startAutoWorkRun({ taskId, taskPriority: "P5", sessionId, worktreePath });
+		const runId = startAutoWorkRun({ taskId, taskDifficulty: "medium", sessionId, worktreePath });
 		completeAutoWorkRun(runId, { status: "failed", failureReason });
 		const startedAt = new Date(Date.now() - 60_000).toISOString();
 		getDb().prepare("UPDATE auto_work_runs SET started_at = ? WHERE id = ?").run(startedAt, runId);
@@ -3657,7 +3654,7 @@ describe("runAutoWorkCycle retry resume and launch resilience (T-104/T-105)", ()
 		moveTask(task.id, "s_active", 0);
 		const worktreePath = path.join(repoCwd, ".worktrees", "aw-wedged");
 		fs.mkdirSync(worktreePath, { recursive: true });
-		const wedgedRunId = startAutoWorkRun({ taskId: task.id, taskPriority: "P5", sessionId: "sess_wedged", worktreePath });
+		const wedgedRunId = startAutoWorkRun({ taskId: task.id, taskDifficulty: "medium", sessionId: "sess_wedged", worktreePath });
 
 		// The persisted summary exists but resuming it throws (fakeBridge has no
 		// live handle registered for it) — the corrupt-transcript case.

@@ -80,15 +80,14 @@ async function stubCreatePullRequest() {
 function fullConfigBody(overrides: Partial<SetAutoWorkConfigRequest> = {}): SetAutoWorkConfigRequest {
 	return {
 		enabled: true,
-		modelByPriority: { P0: null, P1: null, P2: null, P3: null, P4: null, P5: null },
 		modelByDifficulty: { easy: null, medium: null, hard: null },
 		timeWindows: [{ start: 9, end: 17 }],
 		sessionPctLimit: 25,
 		weeklyPctLimit: 60,
 		weeklyPctThreshold: 80,
-		defaultEstimatePctByPriority: { P0: 20, P1: 15, P2: 10, P3: 8, P4: 5, P5: 3 },
+		defaultEstimatePctByDifficulty: { easy: 5, medium: 10, hard: 20 },
 		estimationBuffer: 1.3,
-		timeoutMinutesByPriority: { P0: 120, P1: 90, P2: 60, P3: 45, P4: 45, P5: 45 },
+		timeoutMinutesByDifficulty: { easy: 45, medium: 60, hard: 120 },
 		...overrides,
 	};
 }
@@ -289,7 +288,7 @@ describe("GET /auto-work/config", () => {
 		const body = (await res.json()) as AutoWorkConfig;
 		expect(body.workspaceCwd).toBe(cwd);
 		expect(body.enabled).toBe(false);
-		expect(body.modelByPriority).toEqual({ P0: null, P1: null, P2: null, P3: null, P4: null, P5: null });
+		expect(body.modelByDifficulty).toEqual({ easy: null, medium: null, hard: null });
 		expect(body.timeWindows).toEqual([{ start: 0, end: 24 }]);
 		expect(body.sessionPctLimit).toBe(100);
 		expect(body.weeklyPctLimit).toBe(100);
@@ -316,11 +315,11 @@ describe("PUT /auto-work/config — validation", () => {
 		expect(res.status).toBe(400);
 	});
 
-	test("rejects a missing priority key in modelByPriority", async () => {
+	test("rejects a missing difficulty key in modelByDifficulty", async () => {
 		const app = buildAutoWorkRouter(fakeBridge([]), fakeConfig());
 		const cwd = process.cwd();
 		const bad = fullConfigBody();
-		delete (bad.modelByPriority as Record<string, unknown>).P3;
+		delete (bad.modelByDifficulty as Record<string, unknown>).medium;
 		const res = await app.request(`/auto-work/config?cwd=${encodeURIComponent(cwd)}`, {
 			method: "PUT",
 			body: JSON.stringify(bad),
@@ -374,7 +373,7 @@ describe("PUT /auto-work/config — validation", () => {
 		const res = await app.request(`/auto-work/config?cwd=${encodeURIComponent(cwd)}`, {
 			method: "PUT",
 			body: JSON.stringify(
-				fullConfigBody({ modelByPriority: { P0: { provider: "nope", id: "nope" }, P1: null, P2: null, P3: null, P4: null, P5: null } }),
+				fullConfigBody({ modelByDifficulty: { easy: { provider: "nope", id: "nope" }, medium: null, hard: null } }),
 			),
 		});
 		expect(res.status).toBe(400);
@@ -387,13 +386,10 @@ describe("PUT /auto-work/config — validation", () => {
 			method: "PUT",
 			body: JSON.stringify(
 				fullConfigBody({
-					modelByPriority: {
-						P0: { provider: "anthropic", id: "claude-noauth" },
-						P1: null,
-						P2: null,
-						P3: null,
-						P4: null,
-						P5: null,
+					modelByDifficulty: {
+						easy: { provider: "anthropic", id: "claude-noauth" },
+						medium: null,
+						hard: null,
 					},
 				}),
 			),
@@ -410,13 +406,10 @@ describe("PUT /auto-work/config — persistence", () => {
 			method: "PUT",
 			body: JSON.stringify(
 				fullConfigBody({
-					modelByPriority: {
-						P0: { provider: "anthropic", id: "claude-good" },
-						P1: null,
-						P2: null,
-						P3: null,
-						P4: null,
-						P5: null,
+					modelByDifficulty: {
+						easy: { provider: "anthropic", id: "claude-good" },
+						medium: null,
+						hard: null,
 					},
 				}),
 			),
@@ -426,8 +419,8 @@ describe("PUT /auto-work/config — persistence", () => {
 		const getRes = await app.request(`/auto-work/config?cwd=${encodeURIComponent(cwd)}`);
 		const body = (await getRes.json()) as AutoWorkConfig;
 		expect(body.enabled).toBe(true);
-		expect(body.modelByPriority.P0).toEqual({ provider: "anthropic", id: "claude-good" });
-		expect(body.modelByPriority.P1).toBeNull();
+		expect(body.modelByDifficulty.easy).toEqual({ provider: "anthropic", id: "claude-good" });
+		expect(body.modelByDifficulty.medium).toBeNull();
 		expect(body.timeWindows).toEqual([{ start: 9, end: 17 }]);
 		expect(body.sessionPctLimit).toBe(25);
 		expect(body.weeklyPctLimit).toBe(60);
@@ -483,7 +476,7 @@ describe("GET /auto-work/runs", () => {
 	test("reflects a run recorded via startAutoWorkRun/completeAutoWorkRun", async () => {
 		const runId = startAutoWorkRun({
 			taskId: "task-x",
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "session-x",
 			worktreePath: "/tmp/wt-x",
 		});
@@ -500,21 +493,21 @@ describe("GET /auto-work/runs", () => {
 		expect(body.runs[0]!.pctConsumed).toBe(1.5);
 	});
 
-	test("filters by taskId, priority, and status", async () => {
-		const a = startAutoWorkRun({ taskId: "t-a", taskPriority: "P1", sessionId: "s-a", worktreePath: "/tmp/a" });
+	test("filters by taskId, difficulty, and status", async () => {
+		const a = startAutoWorkRun({ taskId: "t-a", taskDifficulty: "easy", sessionId: "s-a", worktreePath: "/tmp/a" });
 		completeAutoWorkRun(a, { status: "completed", pctConsumed: 1 });
-		startAutoWorkRun({ taskId: "t-b", taskPriority: "P3", sessionId: "s-b", worktreePath: "/tmp/b" });
+		startAutoWorkRun({ taskId: "t-b", taskDifficulty: "hard", sessionId: "s-b", worktreePath: "/tmp/b" });
 
 		const app = buildAutoWorkRouter(fakeBridge([]), fakeConfig());
 
 		const byTask = (await (await app.request("/auto-work/runs?taskId=t-a")).json()) as ListAutoWorkRunsResponse;
 		expect(byTask.runs.map((r) => r.id)).toEqual([a]);
 
-		const byPriority = (await (
-			await app.request("/auto-work/runs?priority=P3")
+		const byDifficulty = (await (
+			await app.request("/auto-work/runs?difficulty=hard")
 		).json()) as ListAutoWorkRunsResponse;
-		expect(byPriority.runs.length).toBe(1);
-		expect(byPriority.runs[0]!.taskId).toBe("t-b");
+		expect(byDifficulty.runs.length).toBe(1);
+		expect(byDifficulty.runs[0]!.taskId).toBe("t-b");
 
 		const byStatus = (await (
 			await app.request("/auto-work/runs?status=completed")
@@ -522,9 +515,9 @@ describe("GET /auto-work/runs", () => {
 		expect(byStatus.runs.map((r) => r.id)).toEqual([a]);
 	});
 
-	test("rejects an invalid priority or status filter", async () => {
+	test("rejects an invalid difficulty or status filter", async () => {
 		const app = buildAutoWorkRouter(fakeBridge([]), fakeConfig());
-		expect((await app.request("/auto-work/runs?priority=P9")).status).toBe(400);
+		expect((await app.request("/auto-work/runs?difficulty=nope")).status).toBe(400);
 		expect((await app.request("/auto-work/runs?status=bogus")).status).toBe(400);
 		expect((await app.request("/auto-work/runs?limit=0")).status).toBe(400);
 		expect((await app.request("/auto-work/runs?limit=abc")).status).toBe(400);
@@ -532,25 +525,25 @@ describe("GET /auto-work/runs", () => {
 });
 
 describe("GET /auto-work/cost-estimate", () => {
-	test("requires a valid priority query param", async () => {
+	test("requires a valid difficulty query param", async () => {
 		const app = buildAutoWorkRouter(fakeBridge([]), fakeConfig());
 		expect((await app.request("/auto-work/cost-estimate")).status).toBe(400);
-		expect((await app.request("/auto-work/cost-estimate?priority=nope")).status).toBe(400);
+		expect((await app.request("/auto-work/cost-estimate?difficulty=nope")).status).toBe(400);
 	});
 
 	test("returns null average with zero sample size when no history exists", async () => {
 		const app = buildAutoWorkRouter(fakeBridge([]), fakeConfig());
-		const res = await app.request("/auto-work/cost-estimate?priority=P4");
+		const res = await app.request("/auto-work/cost-estimate?difficulty=easy");
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as AutoWorkCostEstimateResponse;
 		expect(body).toEqual({ avgPctConsumed: null, sampleSize: 0 });
 	});
 
-	test("averages the last 10 completed runs at the given priority", async () => {
+	test("averages the last 10 completed runs at the given difficulty", async () => {
 		for (let i = 1; i <= 12; i++) {
 			const runId = startAutoWorkRun({
 				taskId: `p2-${i}`,
-				taskPriority: "P2",
+				taskDifficulty: "medium",
 				sessionId: `s-${i}`,
 				worktreePath: `/tmp/${i}`,
 			});
@@ -558,7 +551,7 @@ describe("GET /auto-work/cost-estimate", () => {
 		}
 
 		const app = buildAutoWorkRouter(fakeBridge([]), fakeConfig());
-		const res = await app.request("/auto-work/cost-estimate?priority=P2");
+		const res = await app.request("/auto-work/cost-estimate?difficulty=medium");
 		const body = (await res.json()) as AutoWorkCostEstimateResponse;
 		expect(body.sampleSize).toBe(10);
 		expect(body.avgPctConsumed).toBe(7.5);
@@ -577,7 +570,7 @@ describe("POST /auto-work/runs/:id/create-pr", () => {
 		const task = createTask({ title: "In flight", cwd: "/tmp/wt-running" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-running",
 			worktreePath: "/tmp/wt-running",
 		});
@@ -596,7 +589,7 @@ describe("POST /auto-work/runs/:id/create-pr", () => {
 		const task = createTask({ title: "Failed run", cwd: "/tmp/wt-failed" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-failed",
 			worktreePath: "/tmp/wt-failed",
 		});
@@ -617,7 +610,7 @@ describe("POST /auto-work/runs/:id/create-pr", () => {
 		});
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-retry",
 			worktreePath: "/tmp/wt-retry",
 		});
@@ -653,7 +646,7 @@ describe("POST /auto-work/runs/:id/create-pr", () => {
 		const task = createTask({ title: "Old-style completed", cwd: "/tmp/wt-old" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P3",
+			taskDifficulty: "hard",
 			sessionId: "sess-old",
 			worktreePath: "/tmp/wt-old",
 		});
@@ -675,7 +668,7 @@ describe("POST /auto-work/runs/:id/create-pr", () => {
 		const task = createTask({ title: "PR fails again", cwd: "/tmp/wt-boom" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-boom",
 			worktreePath: "/tmp/wt-boom",
 		});
@@ -711,7 +704,7 @@ describe("POST /auto-work/runs/:id/create-pr", () => {
 		const task = createTask({ title: "Deleted after run start", cwd: "/tmp/wt-gone" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-gone",
 			worktreePath: "/tmp/wt-gone",
 		});
@@ -740,7 +733,7 @@ describe("POST /auto-work/runs/:id/stop", () => {
 		const task = createTask({ title: "Already completed", cwd: "/tmp/wt-stop-not-running" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-stop-not-running",
 			worktreePath: "/tmp/wt-stop-not-running",
 		});
@@ -756,7 +749,7 @@ describe("POST /auto-work/runs/:id/stop", () => {
 		const task = createTask({ title: "Live session stop", cwd: "/tmp/wt-stop-live-finalizer" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-stop-live-finalizer",
 			worktreePath: "/tmp/wt-stop-live-finalizer",
 		});
@@ -810,7 +803,7 @@ describe("POST /auto-work/runs/:id/stop", () => {
 		const task = createTask({ title: "Stop prevents retry", cwd: "/tmp/wt-stop-no-retry" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-stop-no-retry",
 			worktreePath: "/tmp/wt-stop-no-retry",
 		});
@@ -859,7 +852,7 @@ describe("POST /auto-work/runs/:id/stop", () => {
 		const task = createTask({ title: "Abort rejects", cwd: "/tmp/wt-stop-abort-fails" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-stop-abort-fails",
 			worktreePath: "/tmp/wt-stop-abort-fails",
 		});
@@ -910,7 +903,7 @@ describe("POST /auto-work/runs/:id/stop", () => {
 		const task = createTask({ title: "Stale row stop", cwd: "/tmp/wt-stop-stale", stateId: "s_active" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-stop-stale",
 			worktreePath: "/tmp/wt-stop-stale",
 		});
@@ -941,7 +934,7 @@ describe("DELETE /auto-work/runs/:id", () => {
 		const task = createTask({ title: "Still running delete", cwd: "/tmp/wt-delete-running" });
 		const runId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P2",
+			taskDifficulty: "medium",
 			sessionId: "sess-delete-running",
 			worktreePath: "/tmp/wt-delete-running",
 		});
@@ -960,7 +953,7 @@ describe("DELETE /auto-work/runs/:id", () => {
 			const task = createTask({ title: `Deletable ${status}`, cwd: `/tmp/wt-delete-${status}` });
 			const runId = startAutoWorkRun({
 				taskId: task.id,
-				taskPriority: "P2",
+				taskDifficulty: "medium",
 				sessionId: `sess-delete-${status}`,
 				worktreePath: `/tmp/wt-delete-${status}`,
 			});
@@ -1107,7 +1100,7 @@ describe("POST /auto-work/trigger", () => {
 		const task = createTask({ title: "Orphaned by restart", cwd: repoCwd, priority: "P5", autoWork: true });
 		const orphanRunId = startAutoWorkRun({
 			taskId: task.id,
-			taskPriority: "P5",
+			taskDifficulty: "medium",
 			sessionId: "in-flight",
 			worktreePath: path.join(repoCwd, ".worktrees", "aw-in-flight"),
 		});

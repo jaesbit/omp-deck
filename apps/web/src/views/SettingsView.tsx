@@ -18,7 +18,7 @@ import type {
 	PlanModelResponse,
 	SetAutoWorkGlobalConfigRequest,
 	NotificationLevel,
-	TaskPriority,
+	TaskDifficulty,
 	WorkspaceEntry,
 } from "@omp-deck/protocol";
 import type { ProviderInfo } from "@omp-deck/protocol";
@@ -1588,7 +1588,7 @@ function SettingsModelPickerModal({
 	);
 }
 
-const TASK_PRIORITIES: TaskPriority[] = ["P0", "P1", "P2", "P3", "P4", "P5"];
+const TASK_DIFFICULTIES: TaskDifficulty[] = ["hard", "medium", "easy"];
 
 function GlobalScheduleCard({ onError }: { onError: (msg: string) => void }) {
 	const [config, setConfig] = useState<AutoWorkGlobalConfig | null>(null);
@@ -1924,7 +1924,6 @@ function AutoWorkConfigModal({
 	const open = cwd !== undefined && config !== undefined;
 	const navigate = useNavigate();
 	const [draft, setDraft] = useState<AutoWorkConfig | undefined>(config);
-	const [pickerPriority, setPickerPriority] = useState<TaskPriority | undefined>();
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 
@@ -2111,60 +2110,26 @@ function AutoWorkConfigModal({
 					</div>
 
 					<div>
-						<div className="meta mb-1">Model per priority (cost estimation only)</div>
-						<ul className="divide-y divide-line rounded-md border border-line">
-							{TASK_PRIORITIES.map((priority) => {
-								const ref = draft.modelByPriority[priority];
-								return (
-									<li key={priority} className="flex items-center gap-2 px-2 py-1.5 text-sm">
-										<span className="w-8 font-mono text-2xs text-ink-3">{priority}</span>
-										<span className="min-w-0 flex-1 truncate font-mono text-2xs">
-											{ref ? `${ref.provider}/${ref.id}` : "workspace default"}
-										</span>
-										<Button variant="ghost" size="sm" onClick={() => setPickerPriority(priority)}>
-											Change
-										</Button>
-										{ref ? (
-											<Button
-												variant="ghost"
-												size="sm"
-												onClick={() =>
-													setDraft({
-														...draft,
-														modelByPriority: { ...draft.modelByPriority, [priority]: null },
-													})
-												}
-											>
-												Clear
-											</Button>
-										) : null}
-									</li>
-								);
-							})}
-						</ul>
-					</div>
-
-					<div>
-						<div className="meta mb-1">Default cost estimate per priority (% of session budget)</div>
+						<div className="meta mb-1">Default cost estimate per difficulty (% of session budget)</div>
 						<p className="mb-1 text-2xs text-ink-3">
 							Used to decide whether a task fits the remaining budget before history exists for that
-							priority.
+							difficulty.
 						</p>
 						<ul className="divide-y divide-line rounded-md border border-line">
-							{TASK_PRIORITIES.map((priority) => (
-								<li key={priority} className="flex items-center gap-2 px-2 py-1.5 text-sm">
-									<span className="w-8 font-mono text-2xs text-ink-3">{priority}</span>
+							{TASK_DIFFICULTIES.map((difficulty) => (
+								<li key={difficulty} className="flex items-center gap-2 px-2 py-1.5 text-sm">
+									<span className="w-14 font-mono text-2xs text-ink-3">{difficulty}</span>
 									<input
 										type="number"
 										min={0}
 										max={100}
-										value={draft.defaultEstimatePctByPriority[priority]}
+										value={draft.defaultEstimatePctByDifficulty[difficulty]}
 										onChange={(e) =>
 											setDraft({
 												...draft,
-												defaultEstimatePctByPriority: {
-													...draft.defaultEstimatePctByPriority,
-													[priority]: Number(e.target.value),
+												defaultEstimatePctByDifficulty: {
+													...draft.defaultEstimatePctByDifficulty,
+													[difficulty]: Number(e.target.value),
 												},
 											})
 										}
@@ -2201,16 +2166,6 @@ function AutoWorkConfigModal({
 					</Button>
 				</div>
 			</Modal>
-			<AgentPickerModal
-				open={pickerPriority !== undefined}
-				onClose={() => setPickerPriority(undefined)}
-				onPicked={(ref) => {
-					if (pickerPriority) {
-						setDraft({ ...draft, modelByPriority: { ...draft.modelByPriority, [pickerPriority]: ref } });
-					}
-					setPickerPriority(undefined);
-				}}
-			/>
 		</>
 	);
 }

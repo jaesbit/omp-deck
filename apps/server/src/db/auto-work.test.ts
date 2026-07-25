@@ -42,14 +42,6 @@ describe("auto-work config", () => {
 		bootDb();
 		const stored = setAutoWorkConfig("/tmp/project-a", {
 			enabled: true,
-			modelByPriority: {
-				P0: { provider: "anthropic", id: "claude-x" },
-				P1: null,
-				P2: null,
-				P3: null,
-				P4: null,
-				P5: null,
-			},
 			modelByDifficulty: {
 				easy: null,
 				medium: { provider: "anthropic", id: "claude-medium" },
@@ -59,20 +51,18 @@ describe("auto-work config", () => {
 			sessionPctLimit: 30,
 			weeklyPctLimit: 75,
 			weeklyPctThreshold: 70,
-			defaultEstimatePctByPriority: { P0: 25, P1: 15, P2: 10, P3: 8, P4: 5, P5: 3 },
+			defaultEstimatePctByDifficulty: { easy: 5, medium: 10, hard: 25 },
 			estimationBuffer: 1.5,
-			timeoutMinutesByPriority: { P0: 100, P1: 80, P2: 50, P3: 40, P4: 40, P5: 40 },
+			timeoutMinutesByDifficulty: { easy: 40, medium: 60, hard: 100 },
 		});
 		expect(stored.enabled).toBe(true);
-		expect(stored.modelByPriority.P0).toEqual({ provider: "anthropic", id: "claude-x" });
-		expect(stored.modelByPriority.P1).toBeNull();
 		expect(stored.timeWindows).toEqual([{ start: 8, end: 20 }]);
 		expect(stored.sessionPctLimit).toBe(30);
 		expect(stored.weeklyPctLimit).toBe(75);
 		expect(stored.weeklyPctThreshold).toBe(70);
-		expect(stored.defaultEstimatePctByPriority).toEqual({ P0: 25, P1: 15, P2: 10, P3: 8, P4: 5, P5: 3 });
+		expect(stored.defaultEstimatePctByDifficulty).toEqual({ easy: 5, medium: 10, hard: 25 });
 		expect(stored.estimationBuffer).toBe(1.5);
-		expect(stored.timeoutMinutesByPriority).toEqual({ P0: 100, P1: 80, P2: 50, P3: 40, P4: 40, P5: 40 });
+		expect(stored.timeoutMinutesByDifficulty).toEqual({ easy: 40, medium: 60, hard: 100 });
 		expect(stored.modelByDifficulty.easy).toBeNull();
 		expect(stored.modelByDifficulty.medium).toEqual({ provider: "anthropic", id: "claude-medium" });
 		expect(stored.modelByDifficulty.hard).toEqual({ provider: "anthropic", id: "claude-hard" });

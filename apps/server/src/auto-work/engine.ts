@@ -190,7 +190,7 @@ export interface TaskSelectionInput {
 	backlogStateId: string;
 	doneStateId: string;
 	/** Injected rather than calling `estimateTaskCostPct` directly, so this stays DB-free and pure. */
-	estimateCostPct: (priority: TaskPriority) => number;
+	estimateCostPct: (difficulty: TaskDifficulty) => number;
 	/**
 	 * Pin selection to this exact task id. Set by `runGlobalAutoWorkCycle`
 	 * so the winner it announced is exactly the task the inner cycle runs.
@@ -225,7 +225,7 @@ export function selectNextAutoWorkTask(input: TaskSelectionInput): TaskSelection
 	if (pinnedTaskId !== undefined) {
 		const pinned = eligible.find((t) => t.id === pinnedTaskId);
 		if (!pinned) return { kind: "pinned_unavailable" };
-		const estimatedCostPct = estimateCostPct(pinned.priority);
+		const estimatedCostPct = estimateCostPct(pinned.difficulty);
 		if (!costFitsAutoWorkBudget(estimatedCostPct, currentPctUsed, config)) {
 			return { kind: "pinned_unavailable" };
 		}
@@ -235,7 +235,7 @@ export function selectNextAutoWorkTask(input: TaskSelectionInput): TaskSelection
 	if (eligible.length === 0) return { kind: "none_eligible" };
 
 	for (const task of eligible) {
-		const estimatedCostPct = estimateCostPct(task.priority);
+		const estimatedCostPct = estimateCostPct(task.difficulty);
 		if (costFitsAutoWorkBudget(estimatedCostPct, currentPctUsed, config)) {
 			return { kind: "selected", task, estimatedCostPct };
 		}
@@ -244,9 +244,9 @@ export function selectNextAutoWorkTask(input: TaskSelectionInput): TaskSelection
 	return { kind: "none_fit", consideredCount: eligible.length };
 }
 
-/** Per-priority timeout lookup (minutes), configurable via `AutoWorkConfig.timeoutMinutesByPriority`. */
-export function resolveAutoWorkTimeoutMinutes(priority: TaskPriority, config: AutoWorkConfig): number {
-	return config.timeoutMinutesByPriority[priority];
+/** Per-difficulty timeout lookup (minutes), configurable via `AutoWorkConfig.timeoutMinutesByDifficulty` (migrated off priority in T-138). */
+export function resolveAutoWorkTimeoutMinutes(difficulty: TaskDifficulty, config: AutoWorkConfig): number {
+	return config.timeoutMinutesByDifficulty[difficulty];
 }
 
 /**
@@ -547,7 +547,7 @@ export async function runAutoWorkCycle(
 		currentPctUsed: subscriptionPctUsed ?? 0,
 		backlogStateId: backlogState.id,
 		doneStateId: doneState.id,
-		estimateCostPct: (priority) => estimateTaskCostPct(priority, config),
+		estimateCostPct: (difficulty) => estimateTaskCostPct(difficulty, config),
 		pinnedTaskId: options.pinnedTaskId,
 	});
 
@@ -651,7 +651,7 @@ export async function runAutoWorkCycle(
 	moveTask(task.id, activeState.id, 0);
 	const runId = startAutoWorkRun({
 		taskId: task.id,
-		taskPriority: task.priority,
+		taskDifficulty: task.difficulty,
 		sessionId: session.sessionId,
 		worktreePath,
 	});
@@ -671,7 +671,7 @@ export async function runAutoWorkCycle(
 	// delays the actual agent turn below. Only a fresh session needs a
 	// title; a resumed one keeps the title it already has.
 	if (!retry) maybeAutoTitleSession(bridge, session, prompt);
-	const timeoutMinutes = resolveAutoWorkTimeoutMinutes(task.priority, config);
+	const timeoutMinutes = resolveAutoWorkTimeoutMinutes(task.difficulty, config);
 	return await finalizeAutoWorkRun({
 		runId,
 		task,
@@ -896,7 +896,7 @@ async function settleAutoWorkRun(params: {
 		const timedOut = terminal.outcome === "timed_out";
 		const failureReason =
 			terminal.outcome === "timed_out"
-				? `exceeded ${timeoutMinutes}min timeout for priority ${task.priority}`
+				? `exceeded ${timeoutMinutes}min timeout for difficulty ${task.difficulty}`
 				: terminal.failureReason;
 		if (timedOut) {
 			// Abort the still-running session so reality matches the record —
@@ -1253,7 +1253,7 @@ async function resumeOrRetireAutoWorkRun(
 		`La sesión de Auto Work para T-${task.displayId} ("${task.title}") se interrumpió (reinicio del servidor). ` +
 		`Continúa el trabajo en el worktree \`${run.worktreePath}\`. Si la tarea ya estaba terminada, verifica el estado (commits, tests) y concluye. ` +
 		`(contexto completo via GET /api/tasks/${task.id})`;
-	const timeoutMinutes = resolveAutoWorkTimeoutMinutes(run.taskPriority, config);
+	const timeoutMinutes = resolveAutoWorkTimeoutMinutes(run.taskDifficulty, config);
 	return finalizeAutoWorkRun({
 		runId: run.id,
 		task,
@@ -2016,7 +2016,7 @@ export async function runGlobalAutoWorkCycle(
 			currentPctUsed: subscriptionPctUsed ?? 0,
 			backlogStateId: backlogState.id,
 			doneStateId: doneState.id,
-			estimateCostPct: (priority) => estimateTaskCostPct(priority, config),
+			estimateCostPct: (difficulty) => estimateTaskCostPct(difficulty, config),
 		});
 		if (selection.kind === "selected") {
 			candidates.push({ workspaceCwd: cwd, task: selection.task, estimatedCostPct: selection.estimatedCostPct });

@@ -2610,11 +2610,6 @@ export interface OAuthPromptReplyRequest {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Per-priority model override for auto-work runs. `null` (or an absent key)
- * means "use the workspace default model" (see `WorkspacePreference`).
- */
-export type AutoWorkModelByPriority = Record<TaskPriority, ModelRef | null>;
-/**
  * Per-difficulty model override for auto-work runs (T-109). `null` means
  * "no override for this difficulty level — fall through the cascade".
  */
@@ -2638,14 +2633,11 @@ export interface AutoWorkTimeWindow {
 export interface AutoWorkConfig {
 	workspaceCwd: string;
 	enabled: boolean;
-	modelByPriority: AutoWorkModelByPriority;
 	/**
 	 * Per-difficulty model override for auto-work agent selection (T-109).
 	 * Within each config tier (workspace, then global), tries the task's own
 	 * difficulty first, then cascades to lower difficulties only (hard→medium→easy).
 	 * Full cascade: workspace[difficulty]…→ global[difficulty]…→ workspace default model.
-	 * Replaces `modelByPriority` as the primary agent selector; `modelByPriority`
-	 * is retained for backward compatibility but no longer consulted during selection.
 	 */
 	modelByDifficulty: AutoWorkModelByDifficulty;
 	/**
@@ -2666,35 +2658,34 @@ export interface AutoWorkConfig {
 	 */
 	weeklyPctThreshold: number;
 	/**
-	 * Default cost estimate (% of a session budget) per priority, used by
-	 * `estimateTaskCostPct` (T-63) when no completed run history exists yet
-	 * for that priority.
+	 * Default cost estimate (% of a session budget) per difficulty, used by
+	 * `estimateTaskCostPct` (T-63, migrated off priority in T-138) when no
+	 * completed run history exists yet for that difficulty.
 	 */
-	defaultEstimatePctByPriority: Record<TaskPriority, number>;
+	defaultEstimatePctByDifficulty: Record<TaskDifficulty, number>;
 	/** Safety-buffer multiplier applied to every cost estimate (T-63), e.g. 1.3 = 30% headroom. */
 	estimationBuffer: number;
 	/**
-	 * Per-priority execution timeout, in minutes, the engine (T-64) enforces
+	 * Per-difficulty execution timeout, in minutes, the engine (T-64) enforces
 	 * while waiting for an agent session to reach a terminal state. On
 	 * expiry the run is closed `status: "timed_out"` and the task is moved
-	 * to `blocked`.
+	 * to `blocked`. Migrated off priority in T-138.
 	 */
-	timeoutMinutesByPriority: Record<TaskPriority, number>;
+	timeoutMinutesByDifficulty: Record<TaskDifficulty, number>;
 	updatedAt: string;
 }
 
 /** `PUT /api/auto-work/config?cwd=` body — replaces the full config. */
 export interface SetAutoWorkConfigRequest {
 	enabled: boolean;
-	modelByPriority: AutoWorkModelByPriority;
 	modelByDifficulty: AutoWorkModelByDifficulty;
 	timeWindows: AutoWorkTimeWindow[];
 	sessionPctLimit: number;
 	weeklyPctLimit: number;
 	weeklyPctThreshold: number;
-	defaultEstimatePctByPriority: Record<TaskPriority, number>;
+	defaultEstimatePctByDifficulty: Record<TaskDifficulty, number>;
 	estimationBuffer: number;
-	timeoutMinutesByPriority: Record<TaskPriority, number>;
+	timeoutMinutesByDifficulty: Record<TaskDifficulty, number>;
 }
 
 /**
@@ -2895,7 +2886,7 @@ export interface AutoWorkRun {
 	id: string;
 	taskId: string;
 	/** Denormalized from the task at run-start time, for fast cost-estimate lookups. */
-	taskPriority: TaskPriority;
+	taskDifficulty: TaskDifficulty;
 	sessionId: string;
 	worktreePath: string;
 	startedAt: string;
@@ -2908,14 +2899,14 @@ export interface AutoWorkRun {
 	failureReason: string | null;
 }
 
-/** `GET /api/auto-work/runs?limit=&taskId=&priority=&status=` response. */
+/** `GET /api/auto-work/runs?limit=&taskId=&difficulty=&status=` response. */
 export interface ListAutoWorkRunsResponse {
 	runs: AutoWorkRun[];
 }
 
-/** `GET /api/auto-work/cost-estimate?priority=` response. */
+/** `GET /api/auto-work/cost-estimate?difficulty=` response. */
 export interface AutoWorkCostEstimateResponse {
-	/** Average `pctConsumed` over the last 10 completed runs at this priority, or `null` if none exist yet. */
+	/** Average `pctConsumed` over the last 10 completed runs at this difficulty, or `null` if none exist yet. */
 	avgPctConsumed: number | null;
 	sampleSize: number;
 }

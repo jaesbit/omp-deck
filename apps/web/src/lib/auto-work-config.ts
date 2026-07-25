@@ -10,14 +10,13 @@ import type { AutoWorkConfig, SetAutoWorkConfigRequest } from "@omp-deck/protoco
 export function autoWorkConfigToRequest(config: AutoWorkConfig): SetAutoWorkConfigRequest {
 	return {
 		enabled: config.enabled,
-		modelByPriority: config.modelByPriority,
 		modelByDifficulty: config.modelByDifficulty,
 		timeWindows: config.timeWindows,
 		sessionPctLimit: config.sessionPctLimit,
 		weeklyPctLimit: config.weeklyPctLimit,
 		weeklyPctThreshold: config.weeklyPctThreshold,
-		defaultEstimatePctByPriority: config.defaultEstimatePctByPriority,
+		defaultEstimatePctByDifficulty: config.defaultEstimatePctByDifficulty,
 		estimationBuffer: config.estimationBuffer,
-		timeoutMinutesByPriority: config.timeoutMinutesByPriority,
+		timeoutMinutesByDifficulty: config.timeoutMinutesByDifficulty,
 	};
 }
