@@ -140,6 +140,7 @@ export function buildRouter(
 				const pref = preferenceByCwd.get(cwd);
 				if (pref?.model) entry.defaultModel = pref.model;
 				if (pref?.thinking) entry.defaultThinking = pref.thinking;
+				if (pref?.defaultProfileId) entry.defaultProfileId = pref.defaultProfileId;
 				return entry;
 			})
 			.sort((a, b) => b.sessionCount - a.sessionCount || a.label.localeCompare(b.label));
@@ -248,8 +249,20 @@ export function buildRouter(
 		if (rawThinking !== undefined && rawThinking !== null && !(VALID_THINKING_LEVELS as readonly string[]).includes(rawThinking)) {
 			return c.json({ error: `invalid thinking level: ${rawThinking}` }, 400);
 		}
+		// Validate defaultProfileId (T-116) when provided and not null — must
+		// reference a profile visible from this workspace (global, or scoped
+		// to this exact cwd), mirroring the launch-time scope check in
+		// `POST /sessions`.
+		const rawDefaultProfileId = body.defaultProfileId;
+		if (rawDefaultProfileId !== undefined && rawDefaultProfileId !== null) {
+			const referenced = getAgentProfile(rawDefaultProfileId);
+			if (!referenced) return c.json({ error: `unknown agent profile: ${rawDefaultProfileId}` }, 400);
+			if (referenced.cwd !== undefined && referenced.cwd !== cwd) {
+				return c.json({ error: "this agent profile is scoped to a different workspace" }, 400);
+			}
+		}
 		try {
-			const preference = setWorkspacePreference(cwd, body.model, rawThinking);
+			const preference = setWorkspacePreference(cwd, body.model, rawThinking, rawDefaultProfileId);
 			return c.json(preference);
 		} catch (err) {
 			log.error(`setWorkspacePreference failed`, err);
@@ -460,7 +473,16 @@ export function buildRouter(
 						...(profile?.tools?.allow ? { toolNames: profile.tools.allow } : {}),
 						...(profile?.subagents?.spawns !== undefined ? { spawns: profile.subagents.spawns } : {}),
 						...(profile?.prelude ? { profilePrelude: profile.prelude } : {}),
-						...(profile ? { appliedProfile: { id: profile.id, name: profile.name } } : {}),
+						...(profile
+							? {
+									appliedProfile: {
+										id: profile.id,
+										name: profile.name,
+										...(resolvedModel ? { model: resolvedModel } : {}),
+										...(resolvedThinking ? { thinking: resolvedThinking } : {}),
+									},
+								}
+							: {}),
 						// AgentProfile phase 2 (T-117): permissions + subagent policy map to
 						// SDK setting paths applied on the session's ISOLATED Settings
 						// instance (see `loadSessionSettings` in bridge/in-process.ts).
@@ -470,7 +492,16 @@ export function buildRouter(
 				sessionId: handle.sessionId,
 				sessionFile: handle.sessionFile,
 				cwd: handle.cwd,
-				...(profile ? { profile: { id: profile.id, name: profile.name } } : {}),
+				...(profile
+					? {
+							profile: {
+								id: profile.id,
+								name: profile.name,
+								...(resolvedModel ? { appliedModel: resolvedModel } : {}),
+								...(resolvedThinking ? { appliedThinking: resolvedThinking } : {}),
+							},
+						}
+					: {}),
 			};
 			return c.json(resp);
 		} catch (err) {

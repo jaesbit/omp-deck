@@ -13,12 +13,14 @@
 
 import * as path from "node:path";
 import { Hono } from "hono";
+import { BUILTIN_TOOL_NAMES } from "@oh-my-pi/pi-coding-agent/tools/builtin-names";
 import type {
 	AgentProfilePermissions,
 	AgentProfileSubagents,
 	AgentProfileTools,
 	CreateAgentProfileRequest,
 	ListAgentProfilesResponse,
+	ListBuiltinToolsResponse,
 	ModelRef,
 	UpdateAgentProfileRequest,
 } from "@omp-deck/protocol";
@@ -39,6 +41,15 @@ export function buildAgentProfilesRouter(bridge: AgentBridge): Hono {
 	app.get("/agent-profiles", (c) => {
 		const cwd = c.req.query("cwd")?.trim();
 		const resp: ListAgentProfilesResponse = { profiles: listAgentProfiles(cwd || undefined) };
+		return c.json(resp);
+	});
+
+	// Builtin-tool roster for the profile editor's tools multi-select (T-116).
+	// Sourced from the SDK, not hand-maintained here, so it stays correct
+	// across SDK version bumps. Registered as a literal path — doesn't
+	// collide with the `/agent-profiles/:id` PATCH/DELETE param routes below.
+	app.get("/agent-profiles/builtin-tools", (c) => {
+		const resp: ListBuiltinToolsResponse = { tools: [...BUILTIN_TOOL_NAMES] };
 		return c.json(resp);
 	});
 

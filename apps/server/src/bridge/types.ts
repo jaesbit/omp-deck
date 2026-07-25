@@ -167,12 +167,17 @@ export interface CreateSessionOpts {
 	 */
 	profilePrelude?: string;
 	/**
-	 * Identity of the AgentProfile applied at creation (T-115), if any. Persisted
-	 * once as a `agent_profile_applied` custom session entry so
+	 * Identity + creation-time-resolved model/thinking of the AgentProfile
+	 * applied at creation (T-115/T-116), if any. `model`/`thinking` are the
+	 * fully resolved values passed to this same `createSession()` call
+	 * (request > profile > workspace default > SDK default) — a snapshot for
+	 * `ChatHeader`'s "overridden since launch" marker, not the profile's own
+	 * fields, so later edits to the profile never retro-apply. Persisted once
+	 * as a `agent_profile_applied` custom session entry so
 	 * `SessionSnapshot.profile` survives resume/process-restart without
 	 * `resumeSession` ever re-supplying it (profiles are creation-time-only).
 	 */
-	appliedProfile?: { id: string; name: string };
+	appliedProfile?: { id: string; name: string; model?: ModelRef; thinking?: string };
 	/**
 	 * AgentProfile phase 2 (T-117): SDK setting-path overrides (e.g.
 	 * `"tools.approvalMode"`, `"task.disabledAgents"`) applied to this

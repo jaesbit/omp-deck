@@ -91,6 +91,19 @@ function Inner({ session }: { session: SessionUi }) {
 	const [thinkingBusy, setThinkingBusy] = useState(false);
 	const [thinkingError, setThinkingError] = useState<string | undefined>(undefined);
 
+	// AgentProfile badge (T-116): a label of what was applied at creation,
+	// never a live control (no mid-session profile switching). The `*`
+	// marker compares the LIVE model/thinking against the creation-time
+	// snapshot recorded in `session.profile` — never against the profile's
+	// current (possibly since-edited) fields, so editing a profile never
+	// retroactively affects a running session's badge.
+	const profileDiverged =
+		session.profile !== undefined &&
+		((session.profile.appliedModel !== undefined &&
+			(session.model?.provider !== session.profile.appliedModel.provider ||
+				session.model?.id !== session.profile.appliedModel.id)) ||
+			(session.profile.appliedThinking !== undefined && session.thinkingLevel !== session.profile.appliedThinking));
+
 	useEffect(() => {
 		setDraft(session.sessionName ?? "");
 	}, [session.sessionName, session.sessionId]);
@@ -284,6 +297,19 @@ function Inner({ session }: { session: SessionUi }) {
 				</button>
 			) : null}
 
+			{session.profile ? (
+				<span
+					className="hidden h-6 shrink-0 items-center gap-1 rounded-md border border-line bg-paper-2/60 px-2 font-mono text-2xs uppercase tracking-meta text-ink-3 sm:flex"
+					title={
+						profileDiverged
+							? `Agent profile: ${session.profile.name} — model/thinking changed since launch`
+							: `Agent profile: ${session.profile.name}`
+					}
+				>
+					<span className="max-w-[140px] truncate">{session.profile.name}</span>
+					{profileDiverged ? <span className="text-ink-4">*</span> : null}
+				</span>
+			) : null}
 			{session.model ? (
 				<button
 					type="button"

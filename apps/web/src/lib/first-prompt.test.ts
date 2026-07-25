@@ -54,4 +54,28 @@ describe("launchSession", () => {
 		});
 		expect(pendingDrafts).toEqual([]);
 	});
+
+	test("forwards profileId when set, omits it otherwise (T-116)", async () => {
+		const createCalls: Array<Record<string, unknown>> = [];
+		const createSession = async (opts: Record<string, unknown>): Promise<string> => {
+			createCalls.push(opts);
+			return "session-789";
+		};
+
+		await launchSession(createSession, () => {}, {
+			cwd: "/workspace",
+			planMode: false,
+			profileId: "ap_abc123",
+		});
+		expect(createCalls[0]).toEqual({
+			cwd: "/workspace",
+			model: undefined,
+			planMode: false,
+			profileId: "ap_abc123",
+		});
+
+		await launchSession(createSession, () => {}, { cwd: "/workspace", planMode: false });
+		expect(createCalls[1]).toEqual({ cwd: "/workspace", model: undefined, planMode: false });
+		expect("profileId" in createCalls[1]!).toBe(false);
+	});
 });

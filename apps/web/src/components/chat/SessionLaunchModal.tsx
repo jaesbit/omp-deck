@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, FolderOpen, Loader2, Search } from "lucide-react";
-import type { ModelInfo, ModelRef } from "@omp-deck/protocol";
+import type { AgentProfile, ModelInfo, ModelRef } from "@omp-deck/protocol";
 
 import { DirBrowserModal } from "@/components/DirBrowserModal";
 import { Modal } from "@/components/ui/Modal";
+import { api } from "@/lib/api";
 import { useModelCatalog } from "@/lib/model-catalog";
 import { useStore } from "@/lib/store";
 import { cn, shortPath } from "@/lib/utils";
@@ -17,6 +18,23 @@ export interface SessionLaunchOpts {
 	initialPrompt?: string;
 	/** Thinking level selected at launch time (T-73). Only set when the model supports it. */
 	thinking?: string;
+	/** Agent profile selected at launch (T-116). `undefined` = "Default (no profile)". */
+	profileId?: string;
+}
+
+/** One-line summary of a profile's non-representable fields (prelude size,
+ *  tool count, spawn policy) shown under the picker so the choice is
+ *  inspectable without opening the editor (T-116 UX contract). */
+function summarizeProfile(p: AgentProfile): string {
+	const parts: string[] = [];
+	if (p.prelude) {
+		const kb = new TextEncoder().encode(p.prelude).length / 1024;
+		parts.push(`prelude +${kb.toFixed(1)} KB`);
+	}
+	parts.push(p.tools ? `${p.tools.allow.length} tool${p.tools.allow.length === 1 ? "" : "s"}` : "all tools");
+	const spawns = p.subagents?.spawns;
+	parts.push(`spawns: ${spawns === undefined ? "default" : spawns === "" || spawns === "none" ? "none" : spawns}`);
+	return parts.join(" · ");
 }
 
 /** Sentinel `<select>` value that switches the workspace picker into
@@ -88,6 +106,10 @@ export function SessionLaunchModal({
 	const [initialPrompt, setInitialPrompt] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | undefined>();
+	const [profiles, setProfiles] = useState<AgentProfile[]>([]);
+	const [profilesLoading, setProfilesLoading] = useState(false);
+	const [selectedProfileId, setSelectedProfileId] = useState<string | undefined>(undefined);
+	const [profileTouched, setProfileTouched] = useState(false);
 
 	const isCustomCwd = selectedCwd === CUSTOM_CWD_VALUE;
 	const cwd = isCustomCwd ? customCwd.trim() : selectedCwd || defaultCwd;
@@ -105,6 +127,8 @@ export function SessionLaunchModal({
 		setThinkingTouched(false);
 		setInitialPrompt("");
 		setError(undefined);
+		setSelectedProfileId(undefined);
+		setProfileTouched(false);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open]);
 
@@ -114,6 +138,10 @@ export function SessionLaunchModal({
 	);
 	const workspaceDefaultThinking = useMemo(
 		() => workspaces.find((w) => w.cwd === cwd)?.defaultThinking,
+		[workspaces, cwd],
+	);
+	const workspaceDefaultProfileId = useMemo(
+		() => workspaces.find((w) => w.cwd === cwd)?.defaultProfileId,
 		[workspaces, cwd],
 	);
 
@@ -130,6 +158,75 @@ export function SessionLaunchModal({
 		if (workspaceDefaultThinking) setThinking(workspaceDefaultThinking);
 	}, [workspaceDefaultThinking, thinkingTouched]);
 
+	// Agent profiles (T-116): fetch globals + this cwd's workspace profiles
+	// whenever the modal is open against a real (non-custom) cwd, refetching
+	// if the user switches workspace before confirming.
+	useEffect(() => {
+		if (!open || !cwd) {
+			setProfiles([]);
+			return;
+		}
+		let cancelled = false;
+		setProfilesLoading(true);
+		api
+			.listAgentProfiles(cwd)
+			.then((res) => {
+				if (!cancelled) setProfiles(res.profiles);
+			})
+			.catch(() => {
+				if (!cancelled) setProfiles([]);
+			})
+			.finally(() => {
+				if (!cancelled) setProfilesLoading(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [open, cwd]);
+
+	// Preselect the workspace's default profile the first time it becomes
+	// known, unless the user already touched the picker. Gated on the
+	// fetched `profiles` list so a stale/deleted `defaultProfileId` never
+	// gets silently submitted — the select would show no matching option.
+	useEffect(() => {
+		if (profileTouched) return;
+		if (workspaceDefaultProfileId && profiles.some((p) => p.id === workspaceDefaultProfileId)) {
+			setSelectedProfileId(workspaceDefaultProfileId);
+		}
+	}, [workspaceDefaultProfileId, profileTouched, profiles]);
+
+	// Safety net: if the selection (default-preselected OR user-picked)
+	// falls out of scope — e.g. the user switches workspace after picking a
+	// workspace-scoped profile — drop it rather than silently submitting an
+	// id `confirm()` can't resolve for the new cwd.
+	useEffect(() => {
+		if (profilesLoading) return;
+		if (selectedProfileId && !profiles.some((p) => p.id === selectedProfileId)) {
+			setSelectedProfileId(undefined);
+		}
+	}, [profiles, profilesLoading, selectedProfileId]);
+
+	const selectedProfile = useMemo(
+		() => profiles.find((p) => p.id === selectedProfileId),
+		[profiles, selectedProfileId],
+	);
+	const workspaceProfiles = useMemo(() => profiles.filter((p) => p.cwd !== undefined), [profiles]);
+	const globalProfiles = useMemo(() => profiles.filter((p) => p.cwd === undefined), [profiles]);
+
+	// Picking a profile preselects model/thinking through the SAME touched
+	// guards a direct pick uses — the user can still override either without
+	// editing the profile (T-116 UX contract). Ordered after the
+	// workspace-default effects above so a profile's own model/thinking wins
+	// over the plain workspace default when both apply in the same pass.
+	useEffect(() => {
+		if (modelTouched) return;
+		if (selectedProfile?.model) setModel(selectedProfile.model);
+	}, [selectedProfile, modelTouched]);
+	useEffect(() => {
+		if (thinkingTouched) return;
+		if (selectedProfile?.thinking) setThinking(selectedProfile.thinking);
+	}, [selectedProfile, thinkingTouched]);
+
 	const {
 		loading: modelsLoading,
 		error: modelsError,
@@ -145,7 +242,14 @@ export function SessionLaunchModal({
 		setError(undefined);
 		try {
 			const trimmedPrompt = initialPrompt.trim();
-			await onConfirm({ cwd, model, planMode, initialPrompt: trimmedPrompt || undefined, thinking });
+			await onConfirm({
+				cwd,
+				model,
+				planMode,
+				initialPrompt: trimmedPrompt || undefined,
+				thinking,
+				profileId: selectedProfileId,
+			});
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
@@ -301,6 +405,44 @@ export function SessionLaunchModal({
 							{cwd}
 						</div>
 					)}
+				</div>
+
+				<div className="mb-3">
+					<div className="mb-1.5 flex items-center gap-2">
+						<div className="meta">Agent profile</div>
+						{profilesLoading ? <Loader2 className="h-3 w-3 shrink-0 animate-spin text-ink-3" /> : null}
+					</div>
+					<select
+						value={selectedProfileId ?? ""}
+						onChange={(e) => {
+							setSelectedProfileId(e.target.value || undefined);
+							setProfileTouched(true);
+						}}
+						className="field h-8 w-full px-2 text-xs"
+					>
+						<option value="">Default (no profile)</option>
+						{workspaceProfiles.length > 0 ? (
+							<optgroup label="This workspace">
+								{workspaceProfiles.map((p) => (
+									<option key={p.id} value={p.id}>
+										{p.name}
+									</option>
+								))}
+							</optgroup>
+						) : null}
+						{globalProfiles.length > 0 ? (
+							<optgroup label="Global">
+								{globalProfiles.map((p) => (
+									<option key={p.id} value={p.id}>
+										{p.name}
+									</option>
+								))}
+							</optgroup>
+						) : null}
+					</select>
+					{selectedProfile ? (
+						<div className="mt-1.5 font-mono text-2xs text-ink-4">{summarizeProfile(selectedProfile)}</div>
+					) : null}
 				</div>
 
 				<div className="mb-3">

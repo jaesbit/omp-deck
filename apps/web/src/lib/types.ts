@@ -6,7 +6,14 @@
  * raw SDK events.
  */
 
-import type { GoalModeContextWire, ModelRef, PendingPlanApprovalWire, PendingPlanExecutionWire, PlanModeContextWire } from "@omp-deck/protocol";
+import type {
+	AppliedAgentProfile,
+	GoalModeContextWire,
+	ModelRef,
+	PendingPlanApprovalWire,
+	PendingPlanExecutionWire,
+	PlanModeContextWire,
+} from "@omp-deck/protocol";
 
 // ─── Content blocks ────────────────────────────────────────────────────────
 
@@ -306,4 +313,10 @@ export interface SessionUi {
 	pendingPlanExecution?: PendingPlanExecutionWire;
 	/** Goal Mode state, present for active and paused autonomous objectives. */
 	goalMode?: GoalModeContextWire;
+	/** AgentProfile applied at creation (T-116), if any. `appliedModel`/
+	 *  `appliedThinking` are the creation-time-resolved snapshot — `ChatHeader`
+	 *  compares them against the live `model`/`thinkingLevel` above to show
+	 *  the "overridden since launch" `*` marker. Never re-derived from the
+	 *  live `AgentProfile` — editing a profile never affects a running session. */
+	profile?: AppliedAgentProfile;
 }

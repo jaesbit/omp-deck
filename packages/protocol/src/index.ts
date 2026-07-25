@@ -73,6 +73,8 @@ export interface WorkspaceEntry {
 	defaultModel?: ModelRef;
 	/** Per-workspace default thinking level (T-73), when one is configured. */
 	defaultThinking?: string;
+	/** AgentProfile preselected in the launch modal for this workspace (T-116). */
+	defaultProfileId?: string;
 }
 
 export interface CreateSessionRequest {
@@ -93,7 +95,7 @@ export interface CreateSessionResponse {
 	sessionFile?: string;
 	cwd: string;
 	/** Applied profile label, present iff the session was created with `profileId` (T-115). */
-	profile?: { id: string; name: string };
+	profile?: AppliedAgentProfile;
 }
 
 export interface ListSessionsQuery {
@@ -122,15 +124,20 @@ export interface WorkspacePreference {
 	model?: ModelRef;
 	/** Persisted thinking level for the workspace default (T-73). */
 	thinking?: string;
+	/** Profile preselected in the launch modal for this workspace (T-116).
+	 *  References an `AgentProfile` id — global or scoped to this cwd. */
+	defaultProfileId?: string;
 	updatedAt: string;
 }
 
 /** `model: null` clears the model override for that cwd.
  *  `thinking: null` clears the thinking override.
+ *  `defaultProfileId: null` clears the default-profile pointer (T-116).
  *  Fields are independent — clear one without touching the other by omitting it. */
 export interface SetWorkspacePreferenceRequest {
 	model: ModelRef | null;
 	thinking?: string | null;
+	defaultProfileId?: string | null;
 }
 
 export interface ListWorkspacePreferencesResponse {
@@ -233,6 +240,27 @@ export interface UpdateAgentProfileRequest {
 
 export interface ListAgentProfilesResponse {
 	profiles: AgentProfile[];
+}
+
+/** Identity + creation-time-effective model/thinking for a profile applied
+ *  to a session (T-116). `appliedModel`/`appliedThinking` are the fully
+ *  resolved values used at creation (profile > workspace default > SDK
+ *  default) — a snapshot, never re-read from the live `AgentProfile`, so
+ *  later edits to the profile can never retro-apply to a running session.
+ *  Absent when the profile didn't pin (directly or via fallback) that
+ *  field. */
+export interface AppliedAgentProfile {
+	id: string;
+	name: string;
+	appliedModel?: ModelRef;
+	appliedThinking?: string;
+}
+
+/** `GET /agent-profiles/builtin-tools` — the SDK's builtin-tool roster, for
+ *  the profile editor's tools multi-select (T-116). Source of truth is the
+ *  SDK, not the deck, so the list stays correct across SDK version bumps. */
+export interface ListBuiltinToolsResponse {
+	tools: string[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1259,7 +1287,7 @@ export interface SessionSnapshot {
 	 */
 	queuedPrompts?: QueuedPromptWire[];
 	/** Applied profile label, present iff the session was created with `profileId` (T-115). */
-	profile?: { id: string; name: string };
+	profile?: AppliedAgentProfile;
 }
 
 /**

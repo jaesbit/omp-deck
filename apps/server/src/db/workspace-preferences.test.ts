@@ -78,4 +78,38 @@ describe("workspace preferences", () => {
 		const all = listWorkspacePreferences();
 		expect(all.map((p) => p.cwd)).toEqual(["/tmp/a-project", "/tmp/z-project"]);
 	});
+
+	describe("defaultProfileId (T-116)", () => {
+		test("round-trips independently of model/thinking", () => {
+			bootDb();
+			const pref = setWorkspacePreference("/tmp/project-d", null, undefined, "ap_default");
+			expect(pref.defaultProfileId).toBe("ap_default");
+			expect(getWorkspacePreference("/tmp/project-d")?.defaultProfileId).toBe("ap_default");
+		});
+
+		test("omitting defaultProfileId leaves an existing value untouched", () => {
+			bootDb();
+			setWorkspacePreference("/tmp/project-e", { provider: "anthropic", id: "claude-x" }, undefined, "ap_keep");
+			setWorkspacePreference("/tmp/project-e", { provider: "anthropic", id: "claude-y" });
+			expect(getWorkspacePreference("/tmp/project-e")?.defaultProfileId).toBe("ap_keep");
+			expect(getWorkspacePreference("/tmp/project-e")?.model).toEqual({ provider: "anthropic", id: "claude-y" });
+		});
+
+		test("defaultProfileId: null clears the pointer without touching model/thinking", () => {
+			bootDb();
+			setWorkspacePreference("/tmp/project-f", { provider: "anthropic", id: "claude-x" }, "high", "ap_clear");
+			setWorkspacePreference("/tmp/project-f", { provider: "anthropic", id: "claude-x" }, undefined, null);
+			const pref = getWorkspacePreference("/tmp/project-f");
+			expect(pref?.defaultProfileId).toBeUndefined();
+			expect(pref?.model).toEqual({ provider: "anthropic", id: "claude-x" });
+			expect(pref?.thinking).toBe("high");
+		});
+
+		test("a defaultProfileId-only preference is not deleted as empty", () => {
+			bootDb();
+			setWorkspacePreference("/tmp/project-g", null, undefined, "ap_only");
+			expect(getWorkspacePreference("/tmp/project-g")).toBeDefined();
+			expect(getWorkspacePreference("/tmp/project-g")?.model).toBeUndefined();
+		});
+	});
 });

@@ -346,6 +346,7 @@ export function TasksView() {
 			model: opts.model,
 			planMode: opts.planMode,
 			...(opts.thinking ? { thinking: opts.thinking } : {}),
+			...(opts.profileId ? { profileId: opts.profileId } : {}),
 		});
 		const message =
 			draft === "full"

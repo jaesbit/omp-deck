@@ -158,6 +158,7 @@ export function InboxView() {
 			model: opts.model,
 			planMode: opts.planMode,
 			...(opts.thinking ? { thinking: opts.thinking } : {}),
+			...(opts.profileId ? { profileId: opts.profileId } : {}),
 		});
 		const stamp = new Date(it.createdAt).toLocaleString();
 		const draft = [
