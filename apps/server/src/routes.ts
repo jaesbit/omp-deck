@@ -461,6 +461,10 @@ export function buildRouter(
 						...(profile?.subagents?.spawns !== undefined ? { spawns: profile.subagents.spawns } : {}),
 						...(profile?.prelude ? { profilePrelude: profile.prelude } : {}),
 						...(profile ? { appliedProfile: { id: profile.id, name: profile.name } } : {}),
+						// AgentProfile phase 2 (T-117): permissions + subagent policy map to
+						// SDK setting paths applied on the session's ISOLATED Settings
+						// instance (see `loadSessionSettings` in bridge/in-process.ts).
+						...profileSettingsOverrides(profile),
 					});
 			const resp: CreateSessionResponse = {
 				sessionId: handle.sessionId,
@@ -791,4 +795,23 @@ function extractJsonObject(text: string): Record<string, unknown> | null {
 		} catch { /* try next candidate */ }
 	}
 	return null;
+}
+
+/**
+ * AgentProfile phase 2 (T-117): maps the profile's `permissions` and
+ * phase-2 `subagents` fields to SDK setting paths, forwarded as
+ * `CreateSessionOpts.settingsOverrides` and applied to the session's isolated
+ * `Settings` instance. Returns `{}` when the profile carries no phase-2
+ * fields so the spread at the callsite stays a no-op.
+ */
+function profileSettingsOverrides(profile: AgentProfile | undefined): { settingsOverrides?: Record<string, unknown> } {
+	if (!profile) return {};
+	const overrides: Record<string, unknown> = {};
+	if (profile.permissions?.approvalMode !== undefined) overrides["tools.approvalMode"] = profile.permissions.approvalMode;
+	if (profile.permissions?.toolApproval !== undefined) overrides["tools.approval"] = profile.permissions.toolApproval;
+	if (profile.subagents?.disabledAgents !== undefined) overrides["task.disabledAgents"] = profile.subagents.disabledAgents;
+	if (profile.subagents?.agentModelOverrides !== undefined) {
+		overrides["task.agentModelOverrides"] = profile.subagents.agentModelOverrides;
+	}
+	return Object.keys(overrides).length > 0 ? { settingsOverrides: overrides } : {};
 }

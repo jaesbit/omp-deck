@@ -173,6 +173,13 @@ export interface CreateSessionOpts {
 	 * `resumeSession` ever re-supplying it (profiles are creation-time-only).
 	 */
 	appliedProfile?: { id: string; name: string };
+	/**
+	 * AgentProfile phase 2 (T-117): SDK setting-path overrides (e.g.
+	 * `"tools.approvalMode"`, `"task.disabledAgents"`) applied to this
+	 * session's isolated `Settings` instance — never the process-wide
+	 * singleton, so concurrent sessions in the same process are unaffected.
+	 */
+	settingsOverrides?: Record<string, unknown>;
 }
 
 export interface ResumeSessionOpts {

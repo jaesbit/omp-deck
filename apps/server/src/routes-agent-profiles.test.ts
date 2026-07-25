@@ -1,7 +1,7 @@
 /**
  * Exercises the real Hono router for `/agent-profiles*` (T-115): CRUD
  * validation from the approved contract (duplicate name, oversized prelude,
- * empty tools.allow, phase-2 field rejection, model auth), and scope-aware
+ * empty tools.allow, phase-2 field shape validation (T-117), model auth), and
  * listing. Same hand-rolled `AgentBridge` stub pattern as
  * `routes-auto-work.test.ts` / `routes-sessions.test.ts`.
  */
@@ -178,35 +178,75 @@ describe("POST /agent-profiles", () => {
 		expect(body.error).toMatch(/not be empty/);
 	});
 
-	test("rejects subagents.disabledAgents (phase 2)", async () => {
+	test("accepts subagents.disabledAgents and agentModelOverrides (T-117)", async () => {
 		const app = buildAgentProfilesRouter(fakeBridge());
 		const res = await app.request("/agent-profiles", {
 			method: "POST",
-			body: JSON.stringify({ name: "Phase2 Subagents", subagents: { disabledAgents: ["reviewer"] } }),
+			body: JSON.stringify({
+				name: "Phase2 Subagents",
+				subagents: { disabledAgents: ["reviewer"], agentModelOverrides: { scout: "gpt" } },
+			}),
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as AgentProfile;
+		expect(body.subagents?.disabledAgents).toEqual(["reviewer"]);
+		expect(body.subagents?.agentModelOverrides).toEqual({ scout: "gpt" });
+	});
+
+	test("rejects a non-string-array subagents.disabledAgents", async () => {
+		const app = buildAgentProfilesRouter(fakeBridge());
+		const res = await app.request("/agent-profiles", {
+			method: "POST",
+			body: JSON.stringify({ name: "Bad Disabled", subagents: { disabledAgents: [42] } }),
 		});
 		expect(res.status).toBe(400);
 		const body = (await res.json()) as { error: string };
-		expect(body.error).toMatch(/phase 2/);
+		expect(body.error).toMatch(/disabledAgents/);
 	});
 
-	test("rejects subagents.agentModelOverrides (phase 2)", async () => {
+	test("rejects a non-string-record subagents.agentModelOverrides", async () => {
 		const app = buildAgentProfilesRouter(fakeBridge());
 		const res = await app.request("/agent-profiles", {
 			method: "POST",
-			body: JSON.stringify({ name: "Phase2 Overrides", subagents: { agentModelOverrides: { reviewer: "gpt" } } }),
+			body: JSON.stringify({ name: "Bad Overrides", subagents: { agentModelOverrides: { scout: 7 } } }),
 		});
 		expect(res.status).toBe(400);
 	});
 
-	test("rejects permissions (phase 2)", async () => {
+	test("accepts permissions and echoes them back (T-117)", async () => {
 		const app = buildAgentProfilesRouter(fakeBridge());
 		const res = await app.request("/agent-profiles", {
 			method: "POST",
-			body: JSON.stringify({ name: "Phase2 Permissions", permissions: { approvalMode: "yolo" } }),
+			body: JSON.stringify({
+				name: "Phase2 Permissions",
+				permissions: { approvalMode: "always-ask", toolApproval: { bash: "deny" } },
+			}),
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as AgentProfile;
+		expect(body.permissions).toEqual({ approvalMode: "always-ask", toolApproval: { bash: "deny" } });
+	});
+
+	test("rejects an unknown permissions.approvalMode", async () => {
+		const app = buildAgentProfilesRouter(fakeBridge());
+		const res = await app.request("/agent-profiles", {
+			method: "POST",
+			body: JSON.stringify({ name: "Bad Mode", permissions: { approvalMode: "sometimes" } }),
 		});
 		expect(res.status).toBe(400);
 		const body = (await res.json()) as { error: string };
-		expect(body.error).toMatch(/phase 2/);
+		expect(body.error).toMatch(/approvalMode/);
+	});
+
+	test("rejects an unknown permissions.toolApproval policy", async () => {
+		const app = buildAgentProfilesRouter(fakeBridge());
+		const res = await app.request("/agent-profiles", {
+			method: "POST",
+			body: JSON.stringify({ name: "Bad Policy", permissions: { toolApproval: { bash: "maybe" } } }),
+		});
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: string };
+		expect(body.error).toMatch(/toolApproval/);
 	});
 
 	test("accepts an empty subagents.spawns string (forbids spawns)", async () => {
@@ -295,12 +335,24 @@ describe("PATCH /agent-profiles/:id", () => {
 		expect(res.status).toBe(200);
 	});
 
-	test("rejects a non-null permissions payload (phase 2)", async () => {
+	test("accepts a non-null permissions payload (T-117)", async () => {
 		const app = buildAgentProfilesRouter(fakeBridge());
 		const created = await createProfile(app);
 		const res = await app.request(`/agent-profiles/${created.id}`, {
 			method: "PATCH",
-			body: JSON.stringify({ permissions: { approvalMode: "yolo" } }),
+			body: JSON.stringify({ permissions: { approvalMode: "write" } }),
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as AgentProfile;
+		expect(body.permissions).toEqual({ approvalMode: "write" });
+	});
+
+	test("rejects an invalid permissions payload on PATCH", async () => {
+		const app = buildAgentProfilesRouter(fakeBridge());
+		const created = await createProfile(app);
+		const res = await app.request(`/agent-profiles/${created.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ permissions: { approvalMode: "sometimes" } }),
 		});
 		expect(res.status).toBe(400);
 	});
