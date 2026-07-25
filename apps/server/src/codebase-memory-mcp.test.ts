@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { clearOmpExtensionCliRoots, injectOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
 import { loadAllMCPConfigs } from "@oh-my-pi/pi-coding-agent/mcp/config";
 
 import {
+	ensureCodebaseMemoryMcpUiConfig,
 	isCodebaseMemoryReadToolName,
 	getCodebaseMemoryMcpExtensionPath,
 	toCodebaseMemoryContent,
@@ -82,5 +83,35 @@ describe("codebase-memory explorer safety (T-118)", () => {
 			{ type: "text", text: "first" },
 			{ type: "resource", uri: "memory://alpha", text: "se" },
 		]);
+	});
+});
+
+describe("codebase-memory-mcp web UI config seeding (T-136)", () => {
+	test("creates the default config when none exists", () => {
+		const home = mkdtempSync(path.join(os.tmpdir(), "omp-deck-cmc-home-"));
+		try {
+			const configPath = ensureCodebaseMemoryMcpUiConfig(home);
+			expect(configPath).toBe(path.join(home, ".cache", "codebase-memory-mcp", "config.json"));
+			expect(existsSync(configPath)).toBeTrue();
+			expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual({ ui_enabled: true, ui_port: 9749 });
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	test("never overwrites an existing config", () => {
+		const home = mkdtempSync(path.join(os.tmpdir(), "omp-deck-cmc-home-"));
+		try {
+			const dir = path.join(home, ".cache", "codebase-memory-mcp");
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(path.join(dir, "config.json"), JSON.stringify({ ui_enabled: false, ui_port: 1234 }));
+			ensureCodebaseMemoryMcpUiConfig(home);
+			expect(JSON.parse(readFileSync(path.join(dir, "config.json"), "utf8"))).toEqual({
+				ui_enabled: false,
+				ui_port: 1234,
+			});
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
 	});
 });

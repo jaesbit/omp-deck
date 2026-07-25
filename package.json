@@ -42,13 +42,15 @@
 		"typecheck": "bun run --filter='@omp-deck/*' typecheck",
 		"clean": "rm -rf apps/*/dist apps/*/node_modules apps/bridges/*/node_modules packages/*/node_modules node_modules",
 		"prepack": "node scripts/prepack.mjs",
-		"postpack": "node scripts/postpack.mjs"
+		"postpack": "node scripts/postpack.mjs",
+		"postinstall": "node scripts/ensure-codebase-memory-mcp-config.mjs"
 	},
 	"bin": {
 		"omp-deck": "./bin/omp-deck.mjs"
 	},
 	"files": [
 		"bin",
+		"scripts/ensure-codebase-memory-mcp-config.mjs",
 		"apps/server/src",
 		"apps/server/package.json",
 		"apps/web/dist",

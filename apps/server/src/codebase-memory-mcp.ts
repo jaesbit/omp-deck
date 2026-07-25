@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -39,6 +39,7 @@ export function prepareCodebaseMemoryMcpRuntime(): void {
 	runtimePrepared = true;
 
 	injectOmpExtensionCliRoots([getCodebaseMemoryMcpExtensionPath()], os.homedir(), process.cwd());
+	ensureCodebaseMemoryMcpUiConfig();
 
 	const binDirs = [
 		path.resolve(import.meta.dir, "../node_modules/.bin"),
@@ -50,6 +51,30 @@ export function prepareCodebaseMemoryMcpRuntime(): void {
 		const currentPath = process.env.PATH ?? "";
 		process.env.PATH = [...binDirs, currentPath].filter(Boolean).join(path.delimiter);
 	}
+}
+
+/**
+ * Default web UI config the bundled `codebase-memory-mcp` binary reads on
+ * startup. Seeded once so the UI is reachable immediately after install
+ * instead of requiring a manual first-run config edit.
+ */
+export const CODEBASE_MEMORY_MCP_DEFAULT_UI_CONFIG = {
+	ui_enabled: true,
+	ui_port: 9749,
+} as const;
+
+/**
+ * Seeds `~/.cache/codebase-memory-mcp/config.json` with the default UI
+ * config on first run. Never overwrites an existing file — a user who has
+ * already customized the port or disabled the UI keeps that choice.
+ */
+export function ensureCodebaseMemoryMcpUiConfig(homeDir: string = os.homedir()): string {
+	const configPath = path.join(homeDir, ".cache", "codebase-memory-mcp", "config.json");
+	if (!existsSync(configPath)) {
+		mkdirSync(path.dirname(configPath), { recursive: true });
+		writeFileSync(configPath, `${JSON.stringify(CODEBASE_MEMORY_MCP_DEFAULT_UI_CONFIG, null, 2)}\n`);
+	}
+	return configPath;
 }
 
 export function isCodebaseMemoryReadToolName(value: string): value is CodebaseMemoryReadToolName {

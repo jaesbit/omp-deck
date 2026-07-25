@@ -7,6 +7,10 @@ All notable changes to omp-deck. The format is loosely based on
 
 Twelve small-to-medium PRs landed since v0.6.1, focused on session-start ergonomics (model + Plan Mode chosen atomically, per-workspace defaults, task priority), autonomous Goal Mode, and multi-tab/multi-browser session continuity.
 
+### Bundled codebase-memory-mcp web UI enabled by default on install (T-136)
+
+A `postinstall` script (`scripts/ensure-codebase-memory-mcp-config.mjs`) now seeds `~/.cache/codebase-memory-mcp/config.json` with `{"ui_enabled": true, "ui_port": 9749}` right after `npm install -g omp-deck` / `bun install`, creating the `~/.cache/codebase-memory-mcp/` directory if needed. It never overwrites a config a user already customized. `prepareCodebaseMemoryMcpRuntime()` calls the same `ensureCodebaseMemoryMcpUiConfig()` at first server start as a fallback for setups that skip lifecycle scripts.
+
 ### Client render performance — session sidebar and code highlighting
 
 Profiling a live streaming turn in the deployed client (Chrome DevTools Profiler, 200 µs sampling) showed ~1 s of blocked main thread per 15 s turn, arriving as a ~55 ms long task on every coalesced stream flush. Two independent hot paths, both fixed:
